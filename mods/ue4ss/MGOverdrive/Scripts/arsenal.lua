@@ -67,29 +67,49 @@ end
 
 -- One ray per horizontal slice. Stagger the heights to avoid gaps between
 -- rows, with small per-shot variation that cannot bunch all pellets together.
-local function fan(p,resolve)
+local function fan(p,resolve,machine)
     local eye,forward,yaw,pitch=sight(p)
     local right=v(-math.sin(yaw),math.cos(yaw),0)
     local up=v(-math.sin(pitch)*math.cos(yaw),-math.sin(pitch)*math.sin(yaw),math.cos(pitch))
     local width,height=math.tan(math.rad(13)),math.tan(math.rad(3))
-    local hits={}
+    local hits,partHits={},{}
     for i=0,17 do
         local x=(i-8.5+0.55*(math.random()-0.5))/9
         local z=((i*7)%18-8.5+0.7*(math.random()-0.5))/9
         local dir=W.unit(add(add(forward,right,width*x),up,height*z))
         local point,_,actor=W.hit(p,eye,add(eye,dir,1650))
+        if machine and W.valid(actor) then
+            local target=machine.isTarget and machine:isTarget(actor)
+                or (W.valid(machine.pin) and actor:GetAddress()==machine.pin:GetAddress())
+            if target then
+                local id=actor:GetAddress()
+                local h=partHits[id] or {actor=actor,point=point,count=0}
+                h.count=h.count+1
+                partHits[id]=h
+            end
+        end
         local e=actor and resolve(actor)
         if e then
-            local hit=hits[e] or {point=point,damage=0}
+            local hit=hits[e] or {point=point,damage=0,pellets=0}
             hit.damage=hit.damage+11
+            hit.pellets=hit.pellets+1
             hits[e]=hit
         end
+    end
+    for _,h in pairs(partHits) do
+        machine:hit(p,h.actor,11*h.count,"shotgun",h.point,eye)
     end
     -- Resolve the whole shell before a death can open a path behind a target.
     for e,hit in pairs(hits) do
         local a=e.actor
         if W.valid(a) and not a["Is Dead?"] then
             a["Take Damage"](a,hit.damage,hit.point,eye,3,a.Mesh,false,false,false)
+            -- Horizontal shotgun displaces groups on Dredger decks.
+            if e.dredger and W.valid(a) and not a["Is Dead?"] and a.LaunchCharacter then
+                local away=W.unit(v(hit.point.X-eye.X,hit.point.Y-eye.Y,0))
+                local push=math.min(1180,320+hit.pellets*68)
+                a:LaunchCharacter(v(away.X*push,away.Y*push,260+hit.pellets*18),true,true)
+            end
         end
     end
 end
@@ -115,20 +135,33 @@ local function shoot(p,s,resolve,charge)
     for n=1,limit do
         local point,_,actor=W.hit(p,eye,finish,nil,ignore)
         if not point then break end
-        local e=resolve(actor)
-        if not e or seen[e] then finish=point break end
-        seen[e]=true
-        ignore[#ignore+1]=actor
-        local amount
-        if coil then
-            amount=(55+215*charge)*(0.91^(n-1))
-        else
-            local heavy=s.arena and s.arena.pack and not e.hound
-            local base=heavy and 100 or math.max(1,e.startHealth or 100)
-            amount=math.ceil(base*0.5)*(headshot(actor,eye,dir) and 2 or 1)
+        local pierced
+        if s.machine then
+            pierced=s.machine:hit(p,actor,coil and 55+215*charge or 50,coil and "coil" or "revolver",point,eye,charge)
         end
-        actor["Take Damage"](actor,amount,point,eye,0,actor.Mesh,false,false,false)
-        if n==limit then finish=point end
+        local e=resolve(actor)
+        if not e or seen[e] then
+            if pierced and coil then
+                if W.valid(actor) then ignore[#ignore+1]=actor end
+                if n==limit then finish=point end
+            else
+                finish=point
+                break
+            end
+        else
+            seen[e]=true
+            ignore[#ignore+1]=actor
+            local amount
+            if coil then
+                amount=(55+215*charge)*(0.91^(n-1))
+            else
+                local heavy=s.arena and s.arena.pack and not e.hound
+                local base=heavy and 100 or math.max(1,e.startHealth or 100)
+                amount=math.ceil(base*0.5)*(headshot(actor,eye,dir) and 2 or 1)
+            end
+            actor["Take Damage"](actor,amount,point,eye,0,actor.Mesh,false,false,false)
+            if n==limit then finish=point end
+        end
     end
     if not coil then
         W.fx(p,"cylinder",0.86,0.44)
@@ -143,6 +176,7 @@ local function shoot(p,s,resolve,charge)
 end
 
 function A.tick(p,s,player,fire,blocked,resolve)
+    s.machine=player.course and player.course.machine
     local g,t=s.gun,p.BP_PlayerTools
     local now=s.time
     if g.fade and now>=g.fade then
@@ -160,7 +194,7 @@ function A.tick(p,s,player,fire,blocked,resolve)
     end
     local shells=t["Shotgun"..mag]
     if weapon==1 and shells<g.shells and not blocked and t["Current Player Health"]>0 then
-        fan(p,resolve)
+        fan(p,resolve,s.machine)
     end
     g.shells=shells
     g.rounds=rounds

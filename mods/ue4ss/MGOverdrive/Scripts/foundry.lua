@@ -4,6 +4,14 @@ local v=W.v
 local F={}
 local liftBackend=nil -- opt-in Stack workshop: "native", "mesh" or "blueprint"
 function F.prepare(s)
+    if s.arena and s.arena.preload then
+        s.arenaPending=true
+        ExecuteInGameThread(function()
+            local ok,err=pcall(s.arena.preload,s)
+            if not ok then print("[OD] arena preload error ",err,"\n") end
+            s.arenaPending=false
+        end)
+    end
     if not s.arena and liftBackend then
         s.liftPending=true
         ExecuteInGameThread(function()
@@ -16,7 +24,8 @@ end
 local base=v(0,0,32000)
 F.origin=base
 local function point(a) return W.add(base,v(a[1],a[2],a[3])) end
-local function warp(p,pos,rot)
+local function warp(p,f,pos,rot)
+    f.warps=(f.warps or 0)+1
     p.CharacterMovement:StopMovementImmediately()
     p:K2_SetActorLocation(pos,false,{},true)
     p.Controller:SetControlRotation(rot)
@@ -30,13 +39,15 @@ function F.yaw(i,layout)
     local n=layout.checkpoints[i+1] or layout.checkpoints[1]
     return math.deg(math.atan(n[2]-c[2],n[1]-c[1]))
 end
-function F.reset(p,f)
+function F.reset(p,f,cycle)
+    if f.machine then f.machine:reset(cycle) end
     if f.lift then f.lift:reset() end
     f.safe,f.unsupported=nil,nil
     local pos=point(f.layout.checkpoints[f.index])
-    warp(p,W.add(pos,v(0,0,p.CapsuleComponent:GetScaledCapsuleHalfHeight()+6)),{Pitch=0,Yaw=F.yaw(f.index,f.layout),Roll=0})
+    warp(p,f,W.add(pos,v(0,0,p.CapsuleComponent:GetScaledCapsuleHalfHeight()+6)),{Pitch=f.layout.pitch or 0,Yaw=F.yaw(f.index,f.layout),Roll=0})
 end
 function F.clear(f)
+    if f.machine then f.machine:clear() f.machine=nil end
     if f.lift then f.lift:destroy() f.lift=nil end
     for _,actor in ipairs(f.actors) do W.destroy(actor) end
 end
@@ -103,6 +114,10 @@ function F.enter(p,arena,liftFailed)
     base=layout.origin or v(0,0,32000)
     F.origin=base
     if layout.map then
+        if layout.build then
+            local ok,err=pcall(layout.build,p,f)
+            if not ok then F.clear(f) error(err) end
+        end
         F.reset(p,f)
         return f
     end
@@ -141,13 +156,14 @@ function F.enter(p,arena,liftFailed)
     print("[OD] Foundry built",#f.actors,"actors\n")
     return f
 end
-function F.tick(p,f,pos,ground,dt,attached)
-    if f.lift then f.lift:tick(dt) end
+function F.tick(p,f,pos,ground,dt,attached,runState)
+    if f.machine then f.machine:tick(p,pos,dt,ground,runState)
+    elseif f.lift then f.lift:tick(dt) end
     local layout=f.layout or stack
     if layout.recover then
         if layout.recover(p,f,pos,ground,dt,attached) then
             f.unsupported=nil
-            if f.safe then warp(p,f.safe,p.Controller:GetControlRotation()) else F.reset(p,f) end
+            if f.safe then warp(p,f,f.safe,p.Controller:GetControlRotation()) else F.reset(p,f) end
             return true
         end
         return

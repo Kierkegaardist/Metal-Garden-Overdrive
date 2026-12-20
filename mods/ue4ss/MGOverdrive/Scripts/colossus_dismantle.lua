@@ -1,0 +1,438 @@
+-- Overdrive: The Colossus (M6) — Multi-Stage Non-Linear Fortress Dismantling,
+-- Grapple-Ripped Armor Covers, Retaining Pins, Permanent Battle Damage & Exposed Crown Finale.
+-- All actors attach natively to hullRoot (0 extra moving roots) and sit clear of both M4 routes.
+local W=require("world")
+local L=require("colossus_loco")
+local Collapse=require("colossus_collapse")
+local v,add=W.v,W.add
+
+local D={}
+
+D.ACTOR_BUDGET=26
+D.RIP_TIME=0.65
+
+local function hide(a,flag)
+    if W.valid(a) and a.SetActorHiddenInGame then a:SetActorHiddenInGame(flag) end
+end
+local function enableCol(a,flag)
+    if W.valid(a) and a.SetActorEnableCollision then a:SetActorEnableCollision(flag) end
+end
+
+-- Four non-linear fortress systems (destroy in any order):
+--   tracking : Zone 3 fore ruin terrace flank -> disables fore searchlight & slows flak
+--   cooling  : Zone 3 fore quay inboard flank -> disables fore steam purge & overheats furnaces
+--   hoist    : Zone 3 aft ruin terrace flank  -> cuts dorsal garrison reinforcements
+--   drive    : Zone 3 aft quay inboard flank  -> cripples stride speed (0.55x) & slows cranes
+local SYSTEM_SPECS={
+    {
+        id="tracking",name="Tracking Observatory",
+        off=v(5400,-1650,1060),coreSize=v(340,340,380),
+        coverOff=v(5400,-1420,1060),coverSize=v(380,65,420),
+        protect="rip",hp=180,coverHp=120,
+        listPitch=0.4,listRoll=1.6,
+    },
+    {
+        id="cooling",name="Cooling Furnaces",
+        off=v(2350,-2850,560),coreSize=v(400,320,360),
+        coverOff=v(2350,-2640,560),coverSize=v(440,60,380),
+        pinOff=v(2350,-2570,790),pinSize=v(120,120,120),
+        protect="pin",hp=200,pinHp=40,
+        listPitch=-0.6,listRoll=-1.6,
+    },
+    {
+        id="hoist",name="Garrison Hoists",
+        off=v(-5400,1650,1060),coreSize=v(340,340,380),
+        coverOff=v(-5400,1420,1060),coverSize=v(380,65,420),
+        protect="rip",hp=180,coverHp=120,
+        listPitch=-1.2,listRoll=-1.2,
+    },
+    {
+        id="drive",name="Drive Turbines",
+        off=v(-2350,2850,560),coreSize=v(400,320,360),
+        coverOff=v(-2350,2640,560),coverSize=v(440,60,380),
+        pinOff=v(-2350,2570,790),pinSize=v(120,120,120),
+        protect="pin",hp=220,pinHp=40,
+        listPitch=1.1,listRoll=1.3,
+    },
+}
+
+function D.build(m,p,fixed)
+    local dm={
+        systems={},
+        byId={},
+        order={},
+        broken=0,
+        overdrive=1.0,
+        crownExposed=false,
+        crownDestroyed=false,
+        shutters={},
+        crownCore=nil,
+        actorCount=0,
+    }
+    m.dismantle=dm
+    m.stats=m.stats or {
+        friendlyKills=0,platesCracked=0,damageTaken=0,shockwaves=0,
+        garrisonsDestroyed=0,pinsSnapped=0,coversRipped=0,pierceHits=0,legsCrippled=0,
+    }
+
+    local function count(a)
+        dm.actorCount=dm.actorCount+1
+        return a
+    end
+
+    for _,spec in ipairs(SYSTEM_SPECS) do
+        local core=count(fixed(spec.off,spec.coreSize,"amber","sys_"..spec.id))
+        local coreInfo=m.tracked[core:GetAddress()]
+        coreInfo.hp=spec.hp
+        coreInfo.maxHp=spec.hp
+        coreInfo.kind="sys_core"
+
+        local cover=count(fixed(spec.coverOff,spec.coverSize,"hullDark","cover_"..spec.id))
+        local coverInfo=m.tracked[cover:GetAddress()]
+        coverInfo.hp=spec.coverHp or 140
+        coverInfo.maxHp=coverInfo.hp
+        coverInfo.kind="sys_cover"
+        coverInfo.rippable=spec.protect=="rip"
+
+        local pin,pinInfo=nil,nil
+        if spec.pinOff then
+            pin=count(fixed(spec.pinOff,spec.pinSize,"yellow","pin_"..spec.id))
+            pinInfo=m.tracked[pin:GetAddress()]
+            pinInfo.hp=spec.pinHp or 40
+            pinInfo.maxHp=pinInfo.hp
+            pinInfo.kind="sys_pin"
+        end
+
+        local beacon=count(fixed(add(spec.off,v(0,0,260)),v(120,120,120),"beacon"))
+
+        local sys={
+            id=spec.id,name=spec.name,spec=spec,off=spec.off,
+            core=core,coreInfo=coreInfo,
+            cover=cover,coverInfo=coverInfo,coverOpen=false,ripProgress=0,
+            pin=pin,pinInfo=pinInfo,pinSnapped=false,
+            beacon=beacon,
+            hp=spec.hp,maxHp=spec.hp,destroyed=false,
+            vfxAt=0,
+        }
+        coreInfo.obj=sys
+        coverInfo.obj=sys
+        if pinInfo then pinInfo.obj=sys end
+        dm.systems[#dm.systems+1]=sys
+        dm.byId[spec.id]=sys
+    end
+
+    -- Zone 4 Crown Citadel Finale: 2 blast shutters shielding the exposed Crown Core at summit spire.
+    for _,s in ipairs({1,-1}) do
+        local tag=s==1 and "_fore" or "_aft"
+        local shOff=v(-400+s*340,-700,7450)
+        local sh=count(fixed(shOff,v(120,660,720),"hullDark","crown_shutter"..tag))
+        dm.shutters[#dm.shutters+1]={id="shutter"..tag,off=shOff,actor=sh,open=false}
+    end
+    local coreOff=v(-400,-700,7450)
+    local crownActor=count(fixed(coreOff,v(440,440,560),"amber","crown_core"))
+    local crownInfo=m.tracked[crownActor:GetAddress()]
+    crownInfo.hp=360
+    crownInfo.maxHp=360
+    crownInfo.kind="crown_core"
+    local crownObj={
+        id="crown_core",off=coreOff,actor=crownActor,info=crownInfo,
+        hp=360,maxHp=360,destroyed=false,vfxAt=0,
+    }
+    crownInfo.obj=crownObj
+    dm.crownCore=crownObj
+    hide(crownActor,true)
+    enableCol(crownActor,false)
+end
+
+local function updateHullDamageState(m)
+    local dm=m.dismantle
+    if not dm then return end
+    local pitch,roll=0,0
+    for _,sys in ipairs(dm.systems) do
+        if sys.destroyed then
+            pitch=pitch+(sys.spec.listPitch or 0)
+            roll=roll+(sys.spec.listRoll or 0)
+        end
+    end
+    if dm.crownExposed then
+        pitch=pitch-1.6
+        roll=roll+1.8
+    end
+    L.setList(m.loco,pitch,roll)
+    local driveDown=dm.byId.drive and dm.byId.drive.destroyed
+    local baseStride=(m.config and m.config.strideScale) or 1.0
+    local speedScale=driveDown and 0.55 or (baseStride*(1.0-0.08*dm.broken))
+    L.setSpeedScale(m.loco,speedScale)
+    dm.overdrive=((m.config and m.config.power) or 1.0)+0.15*dm.broken+(dm.crownExposed and 0.25 or 0)
+end
+
+function D.openCover(p,m,sys,source)
+    if not sys or sys.coverOpen then return false end
+    sys.coverOpen=true
+    sys.ripProgress=D.RIP_TIME
+    if sys.coverInfo then
+        sys.coverInfo.hp=0
+        sys.coverInfo.revision=(sys.coverInfo.revision or 0)+1
+    end
+    hide(sys.cover,true)
+    enableCol(sys.cover,false)
+    if sys.pin and not sys.pinSnapped then
+        sys.pinSnapped=true
+        if sys.pinInfo then
+            sys.pinInfo.hp=0
+            sys.pinInfo.revision=(sys.pinInfo.revision or 0)+1
+        end
+        hide(sys.pin,true)
+        enableCol(sys.pin,false)
+    end
+    local wp=m:getDeckPoint(sys.spec.coverOff)
+    W.vfx(p,"wallBreak",wp,1.5)
+    W.vfx(p,"sparks",wp,1.4)
+    W.fxAt(p,"impactLarge",wp,0.92,0.82,"cover_open_"..sys.id)
+    if source=="grapple" and m.stats then
+        m.stats.coversRipped=(m.stats.coversRipped or 0)+1
+    elseif source=="pin" and m.stats then
+        m.stats.pinsSnapped=(m.stats.pinsSnapped or 0)+1
+    end
+    print("[Colossus] armor cover opened: ",sys.id," via ",source or "weapon","\n")
+    return true
+end
+
+function D.exposeCrown(p,m)
+    local dm=m.dismantle
+    if not dm or dm.crownExposed then return false end
+    dm.crownExposed=true
+    for _,sh in ipairs(dm.shutters) do
+        sh.open=true
+        hide(sh.actor,true)
+        enableCol(sh.actor,false)
+        W.vfx(p,"wallBreak",m:getDeckPoint(sh.off),2.2)
+    end
+    if dm.crownCore then
+        hide(dm.crownCore.actor,false)
+        enableCol(dm.crownCore.actor,true)
+    end
+    local wp=m:getDeckPoint(dm.crownCore.off)
+    W.vfx(p,"megaBoom",wp,2.4)
+    W.fxAt(p,"horn",wp,0.44,1.0,"crown_expose_horn")
+    W.fxAt(p,"ring",m:toWorld(m.loco.bellHinge),0.32,0.88,"crown_expose_bell")
+    L.stagger(m.loco,2.6,-3.2,3.4)
+    updateHullDamageState(m)
+    print("[Colossus] CROWN CITADEL EXPOSED — shutters sheared open, surviving systems overclocked\n")
+    return true
+end
+
+function D.destroySystem(p,m,sys,source)
+    local dm=m.dismantle
+    if not dm or not sys or sys.destroyed then return false end
+    sys.destroyed=true
+    sys.hp=0
+    if sys.coreInfo then
+        sys.coreInfo.hp=0
+        sys.coreInfo.revision=(sys.coreInfo.revision or 0)+1
+    end
+    if not sys.coverOpen then D.openCover(p,m,sys,"breach") end
+    hide(sys.core,true)
+    enableCol(sys.core,false)
+    hide(sys.beacon,true)
+    dm.broken=dm.broken+1
+    dm.order[#dm.order+1]=sys.id
+    local wp=m:getDeckPoint(sys.off)
+    W.vfx(p,"mechBoom",wp,2.6)
+    W.vfx(p,"wallBreak",wp,2.0)
+    W.fxAt(p,"explosion",wp,0.68,0.95,"sys_boom_"..sys.id)
+    W.fxAt(p,"creak",wp,0.52,0.82,"sys_groan_"..sys.id)
+    W.fxAt(p,"ring",m:toWorld(m.loco.bellHinge),0.35,0.76,"sys_bell_"..sys.id)
+    L.stagger(m.loco,2.0,(sys.spec.listPitch or 0)*1.6,(sys.spec.listRoll or 0)*1.6)
+    updateHullDamageState(m)
+    print(string.format("[Colossus] system destroyed (%d/4): %s (%s) via %s\n",
+        dm.broken,sys.id,sys.name,source or "weapon"))
+    if dm.broken>=#dm.systems then
+        D.exposeCrown(p,m)
+    end
+    return true
+end
+
+function D.hit(p,m,part,damage,weapon,point,charge)
+    local dm=m.dismantle
+    if not dm or not part then return false end
+    local coilPiercing=weapon=="coil" and (charge or 0)>=0.45
+    local mult=coilPiercing and 1.35 or 1.0
+
+    if part.kind=="sys_pin" then
+        local sys=part.obj
+        if not sys or sys.pinSnapped then return false end
+        part.hp=math.max(0,part.hp-damage)
+        local wp=point or m:getDeckPoint(sys.spec.pinOff)
+        W.vfx(p,"sparks",wp,1.1)
+        W.fxAt(p,"ring",wp,1.35,0.68,"pin_hit_"..sys.id)
+        if part.hp==0 then
+            D.openCover(p,m,sys,"pin")
+        end
+        return coilPiercing
+    elseif part.kind=="sys_cover" then
+        local sys=part.obj
+        if not sys or sys.coverOpen then return false end
+        local wp=point or m:getDeckPoint(sys.spec.coverOff)
+        if coilPiercing then
+            -- Charged coil gun pierces straight through armor covers into the core behind!
+            part.hp=math.max(0,part.hp-damage*0.85)
+            W.vfx(p,"sparks",wp,1.2)
+            W.fxAt(p,"blast",wp,1.1,0.65,"cover_pierce_"..sys.id)
+            if m.stats then m.stats.pierceHits=(m.stats.pierceHits or 0)+1 end
+            if part.hp==0 then D.openCover(p,m,sys,"coil") end
+            return true
+        end
+        part.hp=math.max(0,part.hp-damage*0.45)
+        W.vfx(p,"sparks",wp,0.75)
+        W.fxAt(p,"ring",wp,1.5,0.48,"cover_clang_"..sys.id)
+        if part.hp==0 then D.openCover(p,m,sys,weapon) end
+        return false
+    elseif part.kind=="sys_core" then
+        local sys=part.obj
+        if not sys or sys.destroyed then return false end
+        sys.hp=math.max(0,sys.hp-damage*mult)
+        part.hp=sys.hp
+        local wp=point or m:getDeckPoint(sys.off)
+        W.vfx(p,"mechDmg",wp,1.2)
+        W.fxAt(p,"mechDamage",wp,0.92,0.72,"core_hit_"..sys.id)
+        if sys.hp<=0 then
+            D.destroySystem(p,m,sys,weapon)
+        end
+        return coilPiercing
+    elseif part.kind=="crown_core" then
+        local core=part.obj
+        if not dm.crownExposed or not core or core.destroyed then return false end
+        core.hp=math.max(0,core.hp-damage*mult)
+        part.hp=core.hp
+        local wp=point or m:getDeckPoint(core.off)
+        W.vfx(p,"mechDmg",wp,1.5)
+        W.fxAt(p,"mechDamage",wp,0.75,0.85,"crown_hit")
+        if core.hp<=0 then
+            core.destroyed=true
+            dm.crownDestroyed=true
+            part.revision=(part.revision or 0)+1
+            hide(core.actor,true)
+            enableCol(core.actor,false)
+            W.vfx(p,"megaBoom",wp,3.5)
+            W.vfx(p,"mechBoom",wp,3.0)
+            W.fxAt(p,"explosion",wp,0.45,1.0,"crown_detonate")
+            W.fxAt(p,"foghorn",wp,0.52,1.0,"crown_death_horn")
+            L.stagger(m.loco,4.0,-4.5,5.0)
+            print("[Colossus] CROWN CORE DESTROYED — triggering Great Collapse! order=",
+                table.concat(dm.order,"->"),"\n")
+            Collapse.start(p,m)
+        end
+        return coilPiercing
+    end
+    return false
+end
+
+-- Returns a grapple pull callback for rippable system armor covers and leg crust caps.
+function D.pullCallback(m,info)
+    if not info then return nil end
+    if info.kind=="sys_cover" and info.rippable and info.obj and not info.obj.coverOpen then
+        local sys=info.obj
+        return function(p,dt,load,reel)
+            sys.ripProgress=(sys.ripProgress or 0)+dt*(reel and reel>0 and 1.35 or 1.0)
+            if sys.ripProgress>=D.RIP_TIME then
+                D.openCover(p,m,sys,"grapple")
+                return true
+            end
+            return false
+        end
+    end
+    -- Leg ankle/knee caps (M4/M6 Walking Mausoleum homage) can also be ripped off with the grapple!
+    if not info.kind and info.hp and info.hp>0 and info.shell then
+        return function(p,dt,load,reel)
+            info.ripProgress=(info.ripProgress or 0)+dt*(reel and reel>0 and 1.35 or 1.0)
+            if info.ripProgress>=D.RIP_TIME then
+                if m.stats then m.stats.coversRipped=(m.stats.coversRipped or 0)+1 end
+                m:hit(p,info.actor,info.hp+10,"grapple")
+                return true
+            end
+            return false
+        end
+    end
+    return nil
+end
+
+function D.tick(m,p,dt)
+    local dm=m.dismantle
+    if not dm or dt<=0 then return end
+    for _,sys in ipairs(dm.systems) do
+        if sys.destroyed and m.time>=(sys.vfxAt or 0) then
+            sys.vfxAt=m.time+1.35
+            local wp=m:getDeckPoint(sys.off)
+            W.vfx(p,"smoke",add(wp,v(0,0,80)),2.0)
+            W.vfx(p,"sparks",add(wp,v(0,0,40)),1.2)
+        end
+    end
+    if dm.crownExposed and not dm.crownDestroyed and dm.crownCore and m.time>=(dm.crownCore.vfxAt or 0) then
+        dm.crownCore.vfxAt=m.time+1.1
+        W.vfx(p,"sparks",m:getDeckPoint(dm.crownCore.off),1.5)
+    end
+end
+
+function D.reset(m)
+    local dm=m.dismantle
+    if not dm then return end
+    local hpScale=(m.config and m.config.hpScale) or 1.0
+    dm.order={}
+    dm.broken=0
+    dm.overdrive=(m.config and m.config.power) or 1.0
+    dm.crownExposed=false
+    dm.crownDestroyed=false
+    for _,sys in ipairs(dm.systems) do
+        local sHp=math.floor(sys.spec.hp*hpScale+0.5)
+        local cHp=math.floor((sys.spec.coverHp or 140)*hpScale+0.5)
+        local pHp=math.floor((sys.spec.pinHp or 40)*hpScale+0.5)
+        sys.maxHp=sHp
+        sys.hp=sHp
+        sys.destroyed=false
+        sys.coverOpen=false
+        sys.ripProgress=0
+        sys.pinSnapped=false
+        sys.vfxAt=0
+        if sys.coreInfo then sys.coreInfo.hp=sHp sys.coreInfo.maxHp=sHp end
+        if sys.coverInfo then sys.coverInfo.hp=cHp sys.coverInfo.maxHp=cHp end
+        if sys.pinInfo then sys.pinInfo.hp=pHp sys.pinInfo.maxHp=pHp end
+        hide(sys.core,false)
+        enableCol(sys.core,true)
+        hide(sys.cover,false)
+        enableCol(sys.cover,true)
+        if sys.pin then
+            hide(sys.pin,false)
+            enableCol(sys.pin,true)
+        end
+        hide(sys.beacon,false)
+    end
+    for _,sh in ipairs(dm.shutters) do
+        sh.open=false
+        hide(sh.actor,false)
+        enableCol(sh.actor,true)
+    end
+    if dm.crownCore then
+        local crHp=math.floor(360*hpScale+0.5)
+        dm.crownCore.maxHp=crHp
+        dm.crownCore.hp=crHp
+        dm.crownCore.destroyed=false
+        dm.crownCore.vfxAt=0
+        if dm.crownCore.info then dm.crownCore.info.hp=crHp dm.crownCore.info.maxHp=crHp end
+        hide(dm.crownCore.actor,true)
+        enableCol(dm.crownCore.actor,false)
+    end
+    if m.stats then
+        m.stats.pinsSnapped=0
+        m.stats.coversRipped=0
+        m.stats.pierceHits=0
+        m.stats.legsCrippled=0
+        m.stats.defendersKilled=0
+    end
+end
+
+function D.clear(m)
+    m.dismantle=nil
+end
+
+return D

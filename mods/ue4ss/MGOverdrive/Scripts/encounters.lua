@@ -176,9 +176,10 @@ function E.start(p,origin,arena)
         enemies={},queue={},woken={},spawnAt=0,spawned=0,kills=0,ready=false,
         loadStart=0,cleared=false}
     if arena then Pit.start(p,s,arena) end
+    if arena and arena.crewStart then arena.crewStart(p,s) end
     Guns.start(p,s)
     E.gen=s.gen
-    load(s)
+    if arena and not arena.wave and not arena.crew then s.ready=true else load(s) end
     if not arena then print("[OD] encounters armed,",#zones,"zones\n") end
 end
 
@@ -187,6 +188,7 @@ function E.stop()
     local st=s
     s=nil
     Guns.stop(st)
+    if st.arena and st.arena.crewStop then st.arena.crewStop(st) end
     if st.arena then Pit.stop(st) end
     for _,e in ipairs(st.enemies) do destroy(e) end
     st.enemies,st.queue={},{}
@@ -220,6 +222,7 @@ function E.status()
     if not s then return nil end
     return {alive=alive(s),kills=s.kills,spawned=s.spawned,ready=s.ready,cleared=s.cleared,wave=s.wave}
 end
+function E.state() return s end
 
 function E.weapons(p,player,fire,blocked)
     if s then Guns.tick(p,s,player,fire,blocked,E.resolve) end
@@ -246,6 +249,7 @@ function E.tick(p,dt)
     -- Pacing: wake zones as the player reaches them. Skipped zones stay asleep, so alt lines
     -- that bypass a section also bypass its gunners. Checkpoint resets never re-wake a zone.
     if st.arena then Pit.tick(p,st,dt,pos) end
+    if st.arena and st.arena.crewTick then st.arena.crewTick(p,st,dt,pos,spawn,destroy) end
     for i,z in ipairs(st.arena and {} or zones) do
         if not st.cleared and not st.woken[i] then
             local a=world(st.origin,z.at)
@@ -284,6 +288,7 @@ function E.tick(p,dt)
                 e.dead=true
                 e.diedAt=st.time
                 st.kills=st.kills+1
+                if st.arena and st.arena.crewKill then st.arena.crewKill(p,st,e,pos) end
                 if st.arena then Pit.kill(p,st,e,pos) end
                 if not st.arena then pcall(W.sound,p,0.75,true) end
             else

@@ -29,7 +29,7 @@ local sys=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
 local BLACK={R=0,G=0,B=0,A=1}
 -- startup -> menu -> travel -> playing -> leaving -> menu
 local phase,generation,menuPawn,active,run="startup"
-local row,arenaRow,spillwayRow,installed,hooked,arena
+local row,arenaRow,spillwayRow,dredgerRow,colossusRow,installed,hooked,arena
 local runId=0
 local current -- per-run token handed to main.lua; a new one means a new run
 
@@ -98,7 +98,9 @@ local function click(ctx)
     local id=ctx:get():GetAddress()
     local function selected(w) return w and w:IsValid() and w:GetAddress()==id end
     local layout
-    if selected(spillwayRow) then layout=require("spillway")
+    if selected(colossusRow) then layout=require("colossus")
+    elseif selected(dredgerRow) then layout=require("dredger")
+    elseif selected(spillwayRow) then layout=require("spillway")
     elseif selected(arenaRow) then layout=require("pit")
     elseif not selected(row) then return end
     -- Both the UButton event and Call Button Click land here for one press.
@@ -118,6 +120,8 @@ local function menu(p)
     row=install(m,p,"The Stack")
     arenaRow=install(m,p,"The Pit")
     spillwayRow=install(m,p,"The Breakwater")
+    dredgerRow=install(m,p,"The Dredger")
+    colossusRow=install(m,p,"The Colossus")
 end
 
 local function hookPawn()

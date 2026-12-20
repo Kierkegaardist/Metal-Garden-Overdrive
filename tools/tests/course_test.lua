@@ -443,5 +443,743 @@ audio.audioTime=1.21
 audio.fx(p,"skim",1,0.2)
 check("cue recovers",played==3)
 StaticFindObject=oldFind
+-- Exercise the moving contact in the same actor frame as the shipped machine.
+do
+    local D=require("dredger")
+    local noop=function() end
+    local serial=0
+    W.box=function(_,pos)
+        serial=serial+1
+        local id=serial
+        local a={pos=pos,yaw=0,GetAddress=function() return id end,
+            IsValid=function(self) return not self.dead end,
+            K2_DestroyActor=function(self) self.dead=true end,
+            SetActorHiddenInGame=noop,SetActorEnableCollision=noop,
+            K2_SetActorLocationAndRotation=function(self,q,r) self.pos,self.yaw=q,r.Yaw end,
+            K2_SetActorLocation=function(self,q) self.pos=q end,
+            K2_GetComponentRotation=function(self) return {Yaw=self.yaw} end,
+            K2_GetComponentLocation=function(self) return self.pos end,
+            SetCollisionResponseToAllChannels=noop,SetCollisionResponseToChannel=noop}
+        a.StaticMeshComponent=a
+        return a
+    end
+    W.fx=noop
+    local stage=F.enter(p,D)
+    local m=stage.machine
+    check("Dredger isolated from waves",not D.wave and m.hp==100)
+    check("safe floor excludes moving and breakable roots",not m:stableFloor(stage.lift.deck)
+        and not m:stableFloor(m.pin) and m:stableFloor(stage.actors[1]))
+    local hook=m:mount(m.ram,m.ram,m.ram.pos)
+    m.phase="strike"
+    check("strike releases ram",not hook())
+    m.phase="buried"
+    check("buried ram catchable",hook()~=nil)
+    local wheel=m.wheel
+    local follow=m:mount(wheel,wheel,W.add(wheel.pos,W.v(120,0,10)))
+    wheel.yaw=90
+    wheel.pos=W.v(100,300,450)
+    check("rim rotates and translates",W.len(W.add(follow(),W.v(100,420,460),-1))<0.001)
+    local pin=m:mount(m.pin,m.pin,m.pin.pos)
+    p.K2_GetActorLocation=function() return D.origin end
+    m:hit(p,m.pin,100)
+    check("beach shots shielded",m.hp==100)
+    p.K2_GetActorLocation=function() return W.add(D.origin,W.v(0,0,2150)) end
+    m:hit(p,m.ram,100)
+    check("arm cannot be shot through to pin",m.hp==100)
+    m:hit(p,m.pin,50)
+    check("pin weakened",m.hp==50)
+    m:hit(p,m.pin,50)
+    check("broken pin releases grapple",not pin())
+    check("drive shutdown",m.hp==0 and m.phase=="offline")
+    F.reset(p,stage)
+    check("reset invalidates old attachment",not follow() and m.hp==100)
+    local ride=m:mount(stage.lift.deck,stage.lift.deck,stage.lift.deck.pos)
+    local z=ride().Z
+    for i=1,450 do stage.lift:tick(1/60) end
+    check("lift docks at deck",math.abs(ride().Z-z-2280)<0.01)
+    W.line=noop
+    local lift=stage.lift
+    for _,case in ipairs({{-65,0,true},{110,1800,true},{-270,0,false}}) do
+        lift.phase=0.5
+        lift:place(1140,false)
+        lift:call(false)
+        p.CharacterMovement.Velocity=W.v(0,0,case[2])
+        local center=W.add(lift.base,W.v(0,0,1140-48-110-case[1]))
+        m:tick(p,center,1/30,false)
+        check("lift direction for head gap "..case[1],lift.up==case[3])
+    end
+    local oldSafe=W.v(0,0,0)
+    stage.safe=oldSafe
+    W.hit=function() return D.origin,W.v(0,0,1),lift.deck end
+    D.recover(p,stage,D.origin,true,0.3,false)
+    check("shaft does not overwrite rescue point",stage.safe==oldSafe)
+    F.clear(stage)
+    check("destroyed deck releases grapple",not ride())
+
+    -- Full Dredger encounter checks: hunt, dismantling, rip covers, coil pierce, crew, power shift, collapse & escape.
+    local stage2=F.enter(p,D)
+    local m2=stage2.machine
+    check("Dredger actor budget reasonable",#stage2.actors<=280,#stage2.actors)
+    check("Dredger starts in hunt stage standard config",m2.stage=="hunt" and m2.config.name=="standard")
+
+    -- Core shielded before 2 subsystems break.
+    p.K2_GetActorLocation=function() return W.add(D.origin,W.v(0,-2000,6350)) end
+    local coreHp=m2.subsystems.core.hp
+    m2:hit(p,m2.subsystems.core.actor,100,"revolver")
+    check("core shielded before power shift",m2.subsystems.core.hp==coreHp)
+
+    -- Retaining pins: revolver 2.5x snaps 40 HP pin in one 50 dmg shot and weakens cover.
+    local trCover=m2.covers[1]
+    local pinT1=trCover.pins[1]
+    check("tracker cover starts unweakened",not trCover.weakened and not trCover.ripped)
+    m2:hit(p,pinT1.actor,50,"revolver")
+    check("revolver snaps retaining pin",pinT1.hp==0 and trCover.weakened and m2.report.pinsSnapped==1)
+
+    -- Grapple tension rips weakened cover off and invalidates mount.
+    local covValid,covFixed,covPull=m2:mount(trCover.actor,trCover.actor,trCover.basePos)
+    check("cover mount returns fixed validate + pull",covValid~=nil and covFixed==true and covPull~=nil)
+    local ripped=false
+    for i=1,30 do
+        if covPull(p,0.05,0.9,0.9,W.add(D.origin,W.v(-680,-1000,4800))) then ripped=true break end
+    end
+    check("grapple tension rips weakened cover",ripped and trCover.ripped and not covValid() and m2.report.coversRipped==1)
+    check("ripped cover spawns debris",#m2.debris>=1)
+
+    -- Charged coil pierces cover & aligned conduit; revolver does not pierce cover.
+    local coCover=m2.covers[2]
+    check("revolver blocked by intact cover",not m2:hit(p,coCover.actor,50,"revolver"))
+    check("charged coil pierces cover",m2:hit(p,coCover.actor,180,"coil",coCover.basePos,nil,0.8)==true)
+    check("charged coil pierces aligned conduit",m2:hit(p,m2.coolConduit.actor,180,"coil",m2.coolConduit.pos,nil,0.8)==true)
+    check("pierce hits recorded",m2.report.pierceHits>=2)
+
+    -- Dismantle in alternate order (tracker + cooling -> exposes core without breaking drive!).
+    m2:hit(p,m2.subsystems.tracker.actor,200,"revolver")
+    check("first break triggers overdrive power shift",m2.subsystems.tracker.hp==0 and m2.stage=="overdrive" and m2.power>1.2)
+    m2:hit(p,m2.subsystems.cooling.actor,200,"revolver")
+    check("second break exposes engine core",m2.subsystems.cooling.hp==0 and m2.stage=="exposed" and m2.hp==100)
+    check("dismantle order tracked",m2.report.dismantleOrder[1]=="tracker" and m2.report.dismantleOrder[2]=="cooling")
+
+    -- Shutters slide open, platforms tilt, steam vents stay permanently open when cooling broken.
+    W.hit=function() return nil end
+    p.CharacterMovement.Velocity=W.v(0,0,0)
+    for i=1,20 do m2:tick(p,W.add(D.origin,W.v(-860,-2140,2220)),0.1,false) end
+    check("core shutters slide open",m2.shutterOpen>100)
+    check("flank decks tilt on exposure",m2.tiltAngle>5)
+    check("vented steam launches player upward",p.CharacterMovement.Velocity.Z>=1400)
+    check("searchlight off when tracker broken",not m2.spotted)
+
+    -- Sweeper arm is grappleable and destructible turrets can be destroyed.
+    local swFollow=m2:mount(m2.sweepTip,m2.sweepTip,m2.sweepTip.pos)
+    check("sweeping crane tip grappleable",swFollow~=nil and swFollow()~=nil)
+    m2:hit(p,m2.turrets[1].actor,100,"revolver")
+    check("mounted turret independently destructible",m2.turrets[1].hp==0)
+
+    -- Reinforce winch drops suspended cargo crate.
+    check("cargo starts suspended",not m2.cargo.dropped)
+    m2:hit(p,m2.subsystems.reinforce.actor,200,"revolver")
+    check("breaking reinforce winch drops cargo",m2.subsystems.reinforce.hp==0 and m2.cargo.dropped)
+
+    -- Shieldbearer riot shield blocks revolver/shotgun and is pierced by charged coil.
+    local Crew=require("dredger_crew")
+    local dummyShield=W.box(p,D.origin)
+    local dummyEnemy={actor=W.box(p,D.origin),dead=false,shield=dummyShield}
+    m2.shields[dummyShield:GetAddress()]=dummyEnemy
+    check("shield blocks revolver",not m2:hit(p,dummyShield,50,"revolver",D.origin))
+    check("shield blocks shotgun",not m2:hit(p,dummyShield,88,"shotgun",D.origin,D.origin))
+    check("charged coil pierces shield",m2:hit(p,dummyShield,200,"coil",D.origin,D.origin,0.8)==true and dummyEnemy.shield==nil)
+
+    -- Destroying exposed core starts 45 s collapse (with 1.5x cooling bonus), beats fire, and exit completes escape!
+    local beforeCore=m2.subsystems.core.hp
+    m2:hit(p,m2.subsystems.core.actor,100,"revolver")
+    check("cooling broken amplifies core damage 1.5x",m2.subsystems.core.hp==beforeCore-150)
+    m2:hit(p,m2.subsystems.core.actor,100,"revolver")
+    check("core destruction starts 45s collapse",m2.stage=="collapse" and m2.collapse==45.0)
+    for i=1,70 do m2:tick(p,W.add(D.origin,W.v(0,-1000,200)),0.1,true) end
+    check("collapse advances structural failure beat",m2.collapseBeat>=1 and m2.collapse<40)
+    -- Reach real Breakwater Concrete Viaduct exit!
+    m2:tick(p,W.add(D.origin,W.v(0,-5920,2820)),0.05,true)
+    check("viaduct exit completes escape",m2.stage=="escaped" and m2.report.exitTaken=="viaduct" and m2.report.escapeTimeLeft>30)
+
+    -- Test collapse expiry kills player if they don't escape.
+    F.reset(p,stage2)
+    m2.stage="collapse" m2.collapse=0.05 m2.collapseElapsed=44.95
+    p.BP_PlayerTools["Current Player Health"]=100
+    m2:tick(p,D.origin,0.1,true)
+    check("collapse timeout is lethal",p.BP_PlayerTools["Current Player Health"]==0)
+
+    -- Test modular config cycling on Shift+F8 reset vs staying put on plain F8 reset.
+    F.reset(p,stage2,false)
+    check("plain reset keeps config",m2.config.name=="standard")
+    F.reset(p,stage2,true)
+    check("shift reset cycles to fortified",m2.config.name=="fortified" and m2.subsystems.tracker.maxHp>130)
+    F.reset(p,stage2,true)
+    check("shift reset cycles to overclocked",m2.config.name=="overclocked" and m2.power>1.1)
+    F.reset(p,stage2,true)
+    check("shift reset wraps to standard",m2.config.name=="standard")
+
+    -- Crew deployment, tech repair beam, reinforcement cutoff, and ram friendly fire.
+    local spawnedCrew={}
+    local crewState={enemies={},bolts={},queue={},spawned=0,time=0,kills=0,arena=D}
+    D.crewStart(p,crewState)
+    local function fakeSpawn(_,st,z,d)
+        local a=W.box(p,W.add(D.origin,W.v(d[1],d[2],d[3])))
+        a["Is Dead?"]=false
+        a["Total Health"]=100
+        a.Mesh={}
+        a.CharacterMovement={MaxWalkSpeed=600,Velocity=W.v(0,0,0),MovementMode=1,StopMovementImmediately=noop}
+        a.SetActorScale3D=noop
+        a.K2_SetActorLocation=function(self,q) self.pos=q end
+        a.K2_GetActorLocation=function(self) return self.pos end
+        a.AddMovementInput=noop
+        a.LaunchCharacter=noop
+        a["Take Damage"]=function(self,dmg) self["Total Health"]=math.max(0,self["Total Health"]-dmg) if self["Total Health"]==0 then self["Is Dead?"]=true end end
+        local e={actor=a,zone=z,born=st.time,dead=false,hound=d.hound,role=d.role}
+        st.enemies[#st.enemies+1]=e
+        st.spawned=st.spawned+1
+        spawnedCrew[#spawnedCrew+1]=e
+        return e
+    end
+    m2.time=6.0
+    D.crewTick(p,crewState,0.1,W.add(D.origin,W.v(0,-1000,1900)),fakeSpawn,noop)
+    check("opening crew garrison deploys",#crewState.enemies>=2)
+    m2.time=20.0
+    m2.brokenCount=1
+    D.crewTick(p,crewState,0.1,W.add(D.origin,W.v(0,-2000,3200)),fakeSpawn,noop)
+    local roles={}
+    for _,e in ipairs(crewState.enemies) do roles[e.role]=true end
+    check("escalating crew includes tech and shield",roles.tech and roles.shield)
+    -- Tech repairs damaged subsystem.
+    m2.subsystems.drive.hp=60 m2.hp=60
+    for _,e in ipairs(crewState.enemies) do
+        if e.role=="tech" then
+            e.actor.pos=W.add(m2.subsystems.drive.pos,W.v(200,0,0))
+            crewState.time=21.0
+            D.crewDrive(p,crewState,e,e.actor.pos,W.add(D.origin,W.v(0,0,0)),W.v(0,1,0),2000,true,function() end,noop)
+        end
+    end
+    check("tech repairs damaged subsystem and syncs drive hp",m2.subsystems.drive.hp>60 and m2.hp==m2.subsystems.drive.hp)
+    -- Harpoon stake invalidates grapple when expired.
+    m2.harpoon.stake={pos=D.origin,expire=25}
+    local stakeValid=m2:mount(m2.stakeActor,m2.stakeActor,D.origin)
+    check("embedded harpoon stake grappleable",stakeValid~=nil and stakeValid()==true)
+    m2.harpoon.stake=nil
+    check("expired harpoon stake releases grapple",not stakeValid())
+    -- Cleanup shields and crew cleanly.
+    D.crewStop(crewState)
+    check("crewStop clears shields",next(m2.shields)==nil)
+
+    F.clear(stage2)
+end
+
+-- Colossus kinematics & Walking-Mausoleum scale proof checks (M3)
+do
+    local Loco=require("colossus_loco")
+    local Col=require("colossus")
+    local function dist3(a,b) return math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2) end
+    local function isNan(x) return x~=x end
+
+    -- 1. 3D rotator orthonormal basis & localToWorld/worldToLocal round-trip
+    local origin=W.v(-20000,6000,7200)
+    local rotCases={
+        {Pitch=0,Yaw=0,Roll=0},
+        {Pitch=-6,Yaw=135,Roll=1.4},
+        {Pitch=12.5,Yaw=-42,Roll=-8.3},
+        {Pitch=-18,Yaw=179,Roll=22},
+    }
+    local maxRtErr=0
+    for _,r in ipairs(rotCases) do
+        local f,rg,u=Loco.rotBasis(r)
+        local ortho=math.max(math.abs(f.X*rg.X+f.Y*rg.Y+f.Z*rg.Z),math.abs(f.X*u.X+f.Y*u.Y+f.Z*u.Z),math.abs(rg.X*u.X+rg.Y*u.Y+rg.Z*u.Z))
+        check("rotBasis orthonormal",ortho<1e-6,ortho)
+        local lp=W.v(1234,-567,890)
+        local wp=Loco.localToWorld(lp,origin,r)
+        local back=Loco.worldToLocal(wp,origin,r)
+        maxRtErr=math.max(maxRtErr,dist3(lp,back))
+    end
+    check("localToWorld/worldToLocal round-trip < 1e-4",maxRtErr<1e-4,maxRtErr)
+
+    -- 2. composeRot matches sequential localToWorld
+    local pRot={Pitch=-4.5,Yaw=118,Roll=2.1}
+    local cRot={Pitch=8.0,Yaw=-15,Roll=-6.5}
+    local composed=Loco.composeRot(pRot,cRot)
+    local testPt=W.v(310,-480,225)
+    local cOrigin=Loco.localToWorld(W.v(1000,-200,-400),origin,pRot)
+    local seqWorld=Loco.localToWorld(Loco.localToWorld(testPt,W.v(0,0,0),cRot),cOrigin,pRot)
+    local compWorld=Loco.localToWorld(testPt,cOrigin,composed)
+    local compErr=dist3(seqWorld,compWorld)
+    check("composeRot matches sequential transform",compErr<1e-3,compErr)
+
+    -- 3. 2-bone analytical IK preserves L1 & L2 and clamps hyperextension
+    local hip=W.v(0,0,7600)
+    local ankleNormal=W.v(1200,0,600)
+    local knee=Loco.solveLegIK(hip,ankleNormal,W.v(1,0,0),W.v(0,1,0),Loco.L1,Loco.L2,1)
+    check("IK normal reach L1 exact",math.abs(dist3(hip,knee)-Loco.L1)<0.05,dist3(hip,knee))
+    check("IK normal reach L2 exact",math.abs(dist3(knee,ankleNormal)-Loco.L2)<0.05,dist3(knee,ankleNormal))
+    local ankleFar=W.v(0,0,-6000) -- 13600 cm > L1+L2 (9000 cm)
+    local kneeFar,_,_,_,clampedD=Loco.solveLegIK(hip,ankleFar,W.v(1,0,0),W.v(0,1,0),Loco.L1,Loco.L2,1)
+    check("IK hyperextension clamped <= 0.985*(L1+L2)",clampedD<=0.985*(Loco.L1+Loco.L2)+0.01 and math.abs(dist3(hip,kneeFar)-Loco.L1)<0.05,clampedD)
+
+    -- 4. 4-leg stride stability at 30, 60, and 144 FPS over 2 full cycles (24 s)
+    for _,fps in ipairs({30,60,144}) do
+        local lc=Loco.new(Loco.WAYPOINTS,Col.origin)
+        local minPlanted,footfalls,maxStep,hasNan=4,0,0,false
+        local prevFeet={}
+        for i,l in ipairs(lc.legs) do prevFeet[i]=W.copy(l.footPos) end
+        local steps=math.floor(24*fps)
+        local dt=1/fps
+        for step=1,steps do
+            Loco.step(lc,dt,nil)
+            minPlanted=math.min(minPlanted,lc.plantedCount)
+            footfalls=footfalls+#lc.events
+            if isNan(lc.hullPos.X) or isNan(lc.hullPos.Y) or isNan(lc.hullPos.Z) then hasNan=true end
+            for i,l in ipairs(lc.legs) do
+                local d=dist3(l.footPos,prevFeet[i])
+                if d>maxStep then maxStep=d end
+                prevFeet[i]=W.copy(l.footPos)
+                if isNan(l.footPos.X) or isNan(l.kneePos.X) then hasNan=true end
+            end
+            if lc.groundPos.X<-48000 or lc.groundPos.X>-4000 or lc.groundPos.Y<-2000 or lc.groundPos.Y>44000 then
+                hasNan=true
+            end
+        end
+        check("colossus gait >=3 grounded @"..fps,minPlanted>=3,minPlanted)
+        check("colossus footfalls emitted @"..fps,footfalls>=6,footfalls)
+        check("colossus no NaN/OOB @"..fps,not hasNan)
+        check("colossus no foot teleport @"..fps,maxStep<(fps==30 and 350 or fps==60 and 200 or 120),string.format("%.1f",maxStep))
+    end
+
+    -- 5. Kneeling state machine (0 -> 1 -> 0): drops -30 m, pitches -6 deg, pauses leg lifts
+    local kl=Loco.new(Loco.WAYPOINTS,Col.origin)
+    local standHipZ=kl.hipOrigin.Z
+    Loco.setKneel(kl,true)
+    local kneelEvents=0
+    for i=1,360 do -- 6.0 s at 60 FPS
+        Loco.step(kl,1/60,nil)
+        if kl.kneel>0.99 then kneelEvents=kneelEvents+#kl.events end
+    end
+    check("colossus kneels -30m and pitches -6deg",
+        math.abs(kl.kneel-1)<1e-4 and math.abs((standHipZ-kl.hipOrigin.Z)-Loco.HIP_KNEEL_DROP)<150 and math.abs(kl.hullRot.Pitch+6.0)<0.2,
+        string.format("k=%.2f drop=%.1f pitch=%.2f",kl.kneel,standHipZ-kl.hipOrigin.Z,kl.hullRot.Pitch))
+    check("colossus pauses footfalls while kneeling",kneelEvents==0,kneelEvents)
+    Loco.setKneel(kl,false)
+    for i=1,360 do Loco.step(kl,1/60,nil) end
+    check("colossus stands back up cleanly",kl.kneel<0.01 and kl.hipOrigin.Z>standHipZ-200,kl.hipOrigin.Z)
+
+    -- 6. Full colossus.lua build/tick/3D-mount/baseRise/toggleKneel/reset/clear
+    local origBox,origLamp=W.box,W.lamp
+    local origFName=FName
+    FName=function(x) return x end
+    W.lamp=function(pp,pos,col,rad,int)
+        local l=origLamp(pp,pos,col,rad,int)
+        l.K2_AttachToActor=function() return true end
+        return l
+    end
+    local nextId=0
+    W.box=function(pp,pos,size,mat,solid,cyl,rot)
+        local b=origBox(pp,pos,size,mat,solid,cyl,rot)
+        nextId=nextId+1
+        local id=nextId
+        b.GetAddress=function() return id end
+        b.SetActorEnableCollision=function(self,x) self.enabled=x end
+        b.SetActorHiddenInGame=function(self,x) self.hidden=x end
+        b.pos=W.copy(pos)
+        b.rot=type(rot)=="table" and {Pitch=rot.Pitch or 0,Yaw=rot.Yaw or 0,Roll=rot.Roll or 0} or {Pitch=0,Yaw=0,Roll=0}
+        b.K2_SetActorLocationAndRotation=function(self,np,nr)
+            self.pos=W.copy(np)
+            self.rot={Pitch=nr.Pitch or 0,Yaw=nr.Yaw or 0,Roll=nr.Roll or 0}
+        end
+        b.K2_GetActorLocation=function(self) return self.pos end
+        b.K2_GetActorRotation=function(self) return self.rot end
+        b.K2_AttachToActor=function() return true end
+        return b
+    end
+    local colStage=F.enter(p,Col)
+    W.box,W.lamp=origBox,origLamp
+    FName=origFName
+    local cm=colStage.machine
+    check("colossus actor budget <= 450",#colStage.actors<=450,#colStage.actors)
+    check("colossus moving roots <= 28",cm.lastMovingRoots<=28,cm.lastMovingRoots)
+    do
+        local jets=require("colossus_zone2")
+        local movement={Velocity=W.v(100,0,-200),SetMovementMode=function(self,n) self.mode=n end}
+        for _,b in ipairs(cm.boilers) do
+            local function jet(x,z)
+                movement.Velocity=W.v(100,0,-200)
+                jets.tick(cm,{CharacterMovement=movement},cm:getDeckPoint(W.add(b.vent,W.v(x,0,z))),1/60)
+                return movement.Velocity.Z
+            end
+            b.nextSteam=1
+            check("steam launches on grate",jet(0,150)==1650 and movement.mode==3)
+            check("steam releases above lip",jet(0,3650)==-200)
+            check("steam leaves neighbouring decks alone",jet(600,150)==-200)
+            local initial=b.gear.rot.Pitch
+            cm:tick(p,Col.origin,0.05,false,nil)
+            check("gear rotates",math.abs(initial-b.gear.rot.Pitch)>1)
+            cm:reset(false)
+            check("gear reset and no stale shaft velocity",b.previous==nil and math.abs(initial-b.gear.rot.Pitch)<0.01)
+        end
+    end
+    do
+        local roles={}
+        for _,info in pairs(cm.tracked) do roles[info.role]=info end
+        for _,side in ipairs({1,-1}) do
+            local suffix=side==1 and "_fore" or "_aft"
+            for _,role in ipairs({"incline","turn","nave","truss","vent","rim","terrace","z4_bridge"}) do
+                local info=roles[role..suffix]
+                check("attached "..role..suffix,info and info.isHullChild)
+            end
+            local ramp=roles["incline"..suffix]
+            local tilt=math.rad(ramp.localRot.Pitch)
+            local mid=ramp.localOffset.Z+43/math.cos(tilt)
+            local rise=-side*730*math.sin(tilt)
+            check("bridge ramp toe"..suffix,math.abs(mid-rise-(-4050+45))<12)
+            check("bridge ramp landing"..suffix,math.abs(mid+rise-roles["turn"..suffix].localOffset.Z-47.5)<12)
+            local city=cm.zone3.routes[side]
+            for _,key in ipairs({"gangway","quay","yard","rampart","ruins","approach","crane","nest","perch"}) do
+                local a=city[key]
+                check("city mount "..key..suffix,a and cm:mount(a,nil,a.pos)~=nil)
+            end
+            local route=cm.zone4.routes[side]
+            local entry=cm.tracked[route.entry:GetAddress()].localOffset
+            local landing=roles["terrace"..suffix].localOffset
+            check("level terrace join"..suffix,entry.Z+45==landing.Z+47.5 and entry.Y+325==landing.Y-750)
+            for i,a in ipairs(route.flights) do
+                local info=cm.tracked[a:GetAddress()]
+                local pitch=math.rad(info.localRot.Pitch)
+                for j=0,1 do
+                    local pad=cm.tracked[route.pads[i+j]:GetAddress()]
+                    local y=pad.localOffset.Y*0.8
+                    local top=info.localOffset.Z+y*math.tan(pitch)+45/math.cos(pitch)
+                    check("walkable crown flight "..i..suffix.." end "..j,
+                        math.abs(top-pad.localOffset.Z-45)<12 and math.abs(pitch)<math.rad(35))
+                end
+            end
+        end
+        check("both towers serve summit",roles.summit.actor==cm.zone4.summit)
+    end
+    -- Exercise the real Zone 1 movers over one entire counterweight cycle,
+    -- including kneeling. Verify local anchors, stop alignment and deck speed.
+    local lift=cm.zone.hoist.actor
+    local offset=W.v(250,110,45)
+    local followLift=cm:mount(lift,nil,Loco.localToWorld(offset,lift.pos,lift.rot))
+    local function rel(actor)
+        return Loco.worldToLocal(actor.pos,cm:getHullFrame())
+    end
+    for _,side in ipairs({1,-1}) do
+        local route=cm.zone.routes[side]
+        for _,actor in ipairs({route.cross,route.exit,route.chute,route.stirrup,route.bridge.actor,route.hoist.actor}) do
+            check("zone1 grappleable moving base",not cm:stableFloor(actor) and cm:mount(actor,nil,actor.pos)~=nil)
+        end
+    end
+    for _,fps in ipairs({30,60,144}) do
+        cm:reset(false)
+        followLift=cm:mount(lift,nil,Loco.localToWorld(offset,lift.pos,lift.rot))
+        local low,high,err,speed,balance,sway,clearance=0,-9999,0,0,0,0,9999
+        local prev=rel(lift).Z
+        for n=1,12*fps do
+            if n==fps then cm:setKneel(true) end
+            if n==7*fps then cm:setKneel(false) end
+            cm:tick(p,Col.origin,1/fps,false,nil)
+            local z=rel(lift).Z
+            low,high=math.min(low,z),math.max(high,z)
+            speed=math.max(speed,math.abs(z-prev)*fps)
+            prev=z
+            balance=math.max(balance,math.abs(z+rel(cm.zone.routes[-1].hoist.actor).Z+9600))
+            err=math.max(err,dist3(followLift(),Loco.localToWorld(offset,lift.pos,lift.rot)))
+            sway=math.max(sway,math.abs(rel(cm.zone.bridge.actor).Y-1900))
+            local toe=cm:getDeckPoint(W.v(6460,2440,-6120))
+            clearance=math.min(clearance,toe.Z-Col.origin.Z-Loco.SEABED_Z)
+        end
+        check("zone1 stops @"..fps,math.abs(low+5550)<0.01 and math.abs(high+4050)<0.01)
+        check("zone1 complementary phases @"..fps,balance<0.01,balance)
+        check("zone1 smooth hoist @"..fps,speed<=563,speed)
+        check("zone1 lateral sway @"..fps,sway>75 and sway<77,sway)
+        check("zone1 grapple local error @"..fps,err<0.01,err)
+        check("zone1 chute clears sea @"..fps,clearance>400,clearance)
+    end
+    cm:reset(false)
+    check("zone1 reset drops cable and clears rise",not followLift() and cm:baseRise(lift)==0)
+    local hullHit=W.add(cm.hullRoot:K2_GetActorLocation(),W.v(200,-150,0))
+    local followFn,fixed=cm:mount(cm.hullRoot,cm.hullRoot,hullHit)
+    check("colossus hull mount is moving",followFn~=nil and fixed==false)
+    local beforePt=followFn()
+    for i=1,30 do cm:tick(p,Col.origin,0.05,false,nil) end
+    local afterPt=followFn()
+    check("colossus 3D mount moves with hull",dist3(beforePt,afterPt)>100,dist3(beforePt,afterPt))
+    check("colossus baseRise reports vertical vel on hull",type(cm:baseRise(cm.hullRoot,Col.origin))=="number")
+    check("colossus toggleKneel toggles target",cm:toggleKneel()==1 and cm:toggleKneel()==0)
+    local first,other=cm.legActors[1],cm.legActors[2]
+    local mount=cm:mount(first.ankle.actor,nil,first.ankle.actor.pos)
+    check("armour stops coil",not cm:hit(p,cm.hullRoot,270,"coil",nil,nil,1))
+    cm:hit(p,first.ankle.actor,50,"revolver")
+    check("partial crust",first.ankle.hp==50 and cm:isTarget(first.ankle.actor))
+    cm:hit(p,first.ankle.actor,50,"revolver")
+    check("broken cap detaches grapple",mount()==nil and not cm:isTarget(first.ankle.actor)
+        and first.ankle.actor.hidden and not first.ankle.actor.enabled and first.ankle.shell[1].hidden)
+    check("charged coil pierces",cm:hit(p,other.knee.actor,180,"coil",nil,nil,0.65))
+    check("separate legs cannot kneel",cm.loco.kneelTarget==0)
+    cm:hit(p,first.knee.actor,110,"shotgun")
+    check("paired break starts kneel",cm.loco.kneelTarget==1 and cm.boardTime==20)
+    for i=1,120 do cm:tick(p,Col.origin,0.05,false,nil) end
+    check("full kneel",cm.loco.kneel==1)
+    cm:hit(p,first.knee.actor,110,"shotgun")
+    check("spent caps cannot refresh window",cm.boardTime<15)
+    for i=1,400 do cm:tick(p,Col.origin,0.05,false,nil) end
+    check("stride resumes",cm.loco.kneel==0 and not cm.boardTime)
+    local oldGen=cm.generation
+    F.reset(p,colStage,false)
+    check("colossus reset increments generation & zeroes dist",cm.generation>oldGen and cm.loco.dist==0)
+    check("reset rebuilds caps",first.knee.hp==100 and first.knee.actor.enabled and not first.knee.shell[1].hidden)
+
+    -- 7. M5 Colossus Hazards, Friendly-Fire, Cargo Drop, Hull Plating, Garrisons & Defenders
+    do
+        local Hz=require("colossus_hazards")
+        local CCrew=require("colossus_crew")
+        check("m5 hazards built (2 cranes, 2 searchlights, 2 purges, 2 cargos, 2 plates)",
+            cm.hazards and #cm.hazards.cranes==2 and #cm.hazards.searchlights==2
+            and #cm.hazards.purges==2 and #cm.hazards.cargos==2 and #cm.hazards.plates==2)
+        check("m5 garrisons built (2 fore/aft)",cm.garrisons and #cm.garrisons==2)
+
+        -- Mock enemy in E.state() to verify friendly-fire strikes across M5 hazards.
+        local fakeEnemy={
+            dead=false,
+            actor={
+                ["Is Dead?"]=false,
+                IsValid=function() return true end,
+                K2_GetActorLocation=function(self) return self._pos end,
+                ["Take Damage"]=function(self,dmg) self._hp=(self._hp or 100)-dmg if self._hp<=0 then self["Is Dead?"]=true end end,
+                LaunchCharacter=function(self,vel) self._launched=vel end,
+            }
+        }
+        local origState=E.state
+        E.state=function() return {enemies={fakeEnemy}} end
+
+        -- Footfall shockwave hurts nearby player & kills nearby defender (friendly fire).
+        local footWp=cm:toWorld(cm.loco.legs[1].anklePos)
+        fakeEnemy.actor._pos=W.add(footWp,W.v(400,0,80))
+        fakeEnemy.actor._hp=100
+        fakeEnemy.actor["Is Dead?"]=false
+        local m5Tools={["Current Player Health"]=100,["Max Player Health"]=100}
+        local m5Move={Velocity=W.v(0,0,0),SetMovementMode=function(self,mode) self.mode=mode end}
+        local m5Player={BP_PlayerTools=m5Tools,CharacterMovement=m5Move}
+        Hz.onFootfall(m5Player,cm,footWp,W.add(footWp,W.v(500,0,60)),{dip=0})
+        check("m5 footfall shockwave damages & launches player",
+            m5Tools["Current Player Health"]<100 and m5Move.Velocity.Z>400,m5Tools["Current Player Health"])
+        check("m5 footfall shockwave friendly-fire kills defender",
+            fakeEnemy.actor["Is Dead?"]==true and cm.stats.friendlyKills>=1,cm.stats.friendlyKills)
+
+        -- Sweeping crane arm enters windup -> sweep -> recover when player is in Zone 3 crane yard.
+        local crane=cm.hazards.cranes[1]
+        check("m5 crane arm is grappleable",cm:mount(crane.actor,nil,crane.actor.pos)~=nil)
+        crane.age=5.1
+        local yardPos=cm:getDeckPoint(W.v(3850,1400,450))
+        cm:tick(m5Player,yardPos,0.05,true,nil)
+        check("m5 crane enters windup on yard approach",crane.phase=="windup",crane.phase)
+        for _=1,30 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("m5 crane sweeps across yard",crane.phase=="sweep",crane.phase)
+        for _=1,35 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("m5 crane recovers cleanly",crane.phase=="recover" or crane.phase=="idle",crane.phase)
+
+        -- Deck-clearing steam purge cycles idle -> telegraph -> purge and strikes defenders.
+        local pg=cm.hazards.purges[1]
+        pg.age=7.6
+        cm:tick(m5Player,yardPos,0.05,true,nil)
+        check("m5 steam purge telegraphs",pg.phase=="telegraph",pg.phase)
+        for _=1,42 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("m5 steam purge fires",pg.phase=="purge",pg.phase)
+
+        -- Overhead searchlight spots player & fires flak airburst.
+        local sl=cm.hazards.searchlights[1]
+        sl.los=true
+        sl.target=W.copy(yardPos)
+        sl.flakAt=0
+        sl.checkAt=cm.time+99
+        cm:tick(m5Player,yardPos,0.05,true,nil)
+        check("m5 searchlight locks and spawns flak",cm.hazards.spotted and #cm.hazards.flaks>=1,#cm.hazards.flaks)
+        for _=1,28 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("m5 flak airburst detonates cleanly",#cm.hazards.flaks==0,#cm.hazards.flaks)
+
+        -- Dropped fortress cargo: shooting pin drops pod, crushes defenders, cracks hull plate.
+        local cargo=cm.hazards.cargos[1]
+        local plate=cm.hazards.plates[1]
+        fakeEnemy.actor._pos=cm:getDeckPoint(cargo.landOff)
+        fakeEnemy.actor._hp=150
+        fakeEnemy.actor["Is Dead?"]=false
+        check("m5 cargo pin is shootable target",cm:isTarget(cargo.pin))
+        cm:hit(m5Player,cargo.pin,40,"revolver")
+        check("m5 cargo pin snaps and starts drop",cargo.dropped and cargo.falling)
+        for _=1,12 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("m5 cargo drop cracks hull plating & crushes defender",
+            not cargo.falling and plate.cracked and cm.stats.platesCracked>=1 and fakeEnemy.actor["Is Dead?"]==true,
+            tostring(plate.cracked).."/"..tostring(cm.stats.platesCracked))
+
+        -- Dorsal garrisons & all 5 defender roles + shieldbearer coil pierce.
+        local gar=cm.garrisons[1]
+        check("m5 garrison is targetable",cm:isTarget(gar.actor))
+        cm:hit(m5Player,gar.actor,100,"revolver")
+        check("m5 garrison takes partial damage",gar.hp==120 and not gar.destroyed,gar.hp)
+        local pierced=cm:hit(m5Player,gar.actor,180,"coil",nil,nil,0.75)
+        check("m5 garrison destroyed & coil pierces",gar.destroyed and pierced and cm.stats.garrisonsDestroyed==1)
+
+        local crewSt={origin=Col.origin,time=1,spawned=0,enemies={},bolts={}}
+        CCrew.start(m5Player,crewSt,cm)
+        local rolesDeployed=0
+        local function mockSpawn(pp,st,z,d)
+            st.spawned=st.spawned+1
+            local ac={
+                IsValid=function() return true end,
+                GetAddress=function() return 9000+st.spawned end,
+                SetActorScale3D=function() end,
+                K2_GetActorLocation=function() return W.add(st.origin,W.v(d[1],d[2],d[3])) end,
+                ["Total Health"]=100,
+                CharacterMovement={MaxWalkSpeed=400,StopMovementImmediately=function() end},
+                AddMovementInput=function() end,
+                LaunchCharacter=function() end,
+            }
+            local e={actor=ac,zone=z,born=st.time}
+            st.enemies[#st.enemies+1]=e
+            return e
+        end
+        for _,spec in ipairs({
+            {"z1_cross_fore","harpooner"},
+            {"z3_yard_fore","climber"},
+            {"z3_yard_aft","shield"},
+            {"z3_ruins_fore","tech"},
+            {"z3_nest_fore","marksman"},
+        }) do
+            local e=CCrew.deploy(m5Player,crewSt,mockSpawn,spec[1],spec[2])
+            if e and e.role==spec[2] then rolesDeployed=rolesDeployed+1 end
+        end
+        check("m5 all 5 defender archetypes deploy on moving pads",rolesDeployed==5,rolesDeployed)
+        local shieldE=crewSt.enemies[3]
+        check("m5 shieldbearer riot plate targetable & blocks revolver",
+            shieldE.shield and cm:isTarget(shieldE.shield) and not cm:hit(m5Player,shieldE.shield,50,"revolver",W.v(0,0,0)))
+        check("m5 charged coil pierces & shatters shieldbearer plate",
+            cm:hit(m5Player,shieldE.shield,180,"coil",W.v(0,0,0),nil,0.7) and shieldE.shield==nil)
+        CCrew.stop(crewSt)
+        E.state=origState
+
+        -- Reset restores all M5 cargo pins, hull plates, and garrisons cleanly.
+        F.reset(p,colStage,false)
+        check("m5 reset restores cargo, plates & garrisons",
+            not cargo.dropped and not plate.cracked and not gar.destroyed and gar.hp==gar.maxHp)
+
+        -- M6: Multi-Stage Non-Linear Dismantling, Grapple Cover-Rip, Leg Stagger & Crown Finale.
+        local dm=cm.dismantle
+        check("m6 dismantle state initialized with 4 systems + 2 crown shutters",
+            dm~=nil and #dm.systems==4 and #dm.shutters==2 and dm.crownCore~=nil)
+        check("m6 crown core starts shielded",not dm.crownExposed and not dm.crownDestroyed)
+
+        -- 1. Grapple-rip a leg crust cap -> stagger + cover-rip credit.
+        local flAnkle=cm.legActors[1].ankle
+        local _,_,legPull=cm:mount(flAnkle.actor,nil,flAnkle.actor:K2_GetActorLocation())
+        check("m6 leg ankle cap exposes grapple pull callback",type(legPull)=="function")
+        local rippedLeg=false
+        for _=1,12 do if legPull(m5Player,0.08,0.5,1) then rippedLeg=true break end end
+        check("m6 grapple-ripping leg cap shatters it and staggers Colossus",
+            rippedLeg and flAnkle.hp==0 and (cm.loco.staggerT or 0)>0 and (cm.stats.coversRipped or 0)>=1)
+
+        -- 2. Grapple-rip Tracking Observatory cover & destroy core (disables fore searchlight + lists hull).
+        local sysTrack=dm.byId.tracking
+        local _,_,trackPull=cm:mount(sysTrack.cover,nil,cm:getDeckPoint(sysTrack.spec.coverOff))
+        check("m6 tracking cover exposes grapple rip callback",type(trackPull)=="function")
+        local trackRipped=false
+        for _=1,12 do if trackPull(m5Player,0.08,0.5,1) then trackRipped=true break end end
+        check("m6 grapple rips tracking cover open",trackRipped and sysTrack.coverOpen)
+        cm:hit(m5Player,sysTrack.core,220,"revolver")
+        check("m6 tracking destroyed & adds permanent hull roll list",
+            sysTrack.destroyed and dm.broken==1 and math.abs(cm.loco.listRollTarget)>0.5)
+
+        -- 3. Snap Cooling Furnaces retaining pin -> opens cover; destroy core -> ruptures fore purge.
+        local sysCool=dm.byId.cooling
+        check("m6 cooling retaining pin is targetable",cm:isTarget(sysCool.pin))
+        cm:hit(m5Player,sysCool.pin,50,"revolver")
+        check("m6 revolver snaps cooling retaining pin & opens cover",
+            sysCool.pinSnapped and sysCool.coverOpen and (cm.stats.pinsSnapped or 0)>=1)
+        cm:hit(m5Player,sysCool.core,240,"revolver")
+        cm:tick(m5Player,yardPos,0.05,true,nil)
+        check("m6 cooling destroyed & fore steam purge ruptured",
+            sysCool.destroyed and cm.hazards.purges[1].phase=="ruptured",cm.hazards.purges[1].phase)
+
+        -- 4. Coil-gun pierces Garrison Hoists armor cover directly + destroys hoist core.
+        local sysHoist=dm.byId.hoist
+        local piercedCover=cm:hit(m5Player,sysHoist.cover,180,"coil",nil,nil,0.8)
+        check("m6 charged coil pierces armor cover",piercedCover and (cm.stats.pierceHits or 0)>=1)
+        cm:hit(m5Player,sysHoist.core,220,"coil",nil,nil,0.8)
+        check("m6 garrison hoist destroyed",sysHoist.destroyed and dm.broken==3)
+
+        -- 5. Destroy Drive Turbines (4th system) -> slows stride (0.55x) & exposes Crown Citadel!
+        local sysDrive=dm.byId.drive
+        cm:hit(m5Player,sysDrive.pin,50,"revolver")
+        cm:hit(m5Player,sysDrive.core,260,"coil",nil,nil,0.8)
+        check("m6 drive turbines destroyed -> crippled stride speedScale 0.55",
+            sysDrive.destroyed and math.abs((cm.loco.speedScale or 1)-0.55)<0.01,cm.loco.speedScale)
+        check("m6 destroying all 4 systems exposes Crown Citadel & shears shutters",
+            dm.crownExposed and dm.shutters[1].open and dm.shutters[2].open and #dm.order==4)
+
+        -- 6. Destroy Exposed Crown Core -> automatically triggers M7 Great Collapse!
+        cm:hit(m5Player,dm.crownCore.actor,400,"coil",nil,nil,0.9)
+        check("m6 exposed Crown Core destroyed cleanly",dm.crownDestroyed and dm.crownCore.hp==0)
+
+        -- M7: The Great Collapse (45–55 s playable escape), cascading failure, configs & telemetry.
+        local co=cm.collapse
+        local Collapse=require("colossus_collapse")
+        check("m7 crown detonation starts Great Collapse automatically",
+            co~=nil and co.active and cm.stage=="collapse" and #co.exits==3 and co.duration==55.0)
+        -- Step collapse through beats 1..5 while player stays on hull; verify roll list, sinking & sheared pieces.
+        local startHipZ=cm.loco.hullPos.Z
+        for _=1,500 do
+            cm:tick(m5Player,yardPos,0.1,false,nil)
+        end
+        check("m7 collapse cascades through all 5 structural failure beats",co.beat==5,co.beat)
+        check("m7 collapse shears spire, Zone 4 bridges/pads & Zone 1 bridges",#co.sheared>=9,#co.sheared)
+        check("m7 collapsing Colossus lists sideways (>20 deg) and sinks into bay",
+            cm.loco.hullRot.Roll>20 and cm.loco.hullPos.Z<startHipZ-3000,
+            string.format("roll=%.1f dz=%.0f",cm.loco.hullRot.Roll,cm.loco.hullPos.Z-startHipZ))
+
+        -- Escape to Breakwater viaduct coastal zone!
+        local viaductPos=cm:toWorld(Collapse.EXITS[2].rel)
+        cm:tick(m5Player,viaductPos,0.05,true,nil)
+        check("m7 reaching Breakwater viaduct finishes escape & prints report",
+            co.escaped and cm.stage=="escaped" and co.exitTaken=="viaduct" and co.left>0,co.exitTaken)
+        local rep=Collapse.printReport(cm)
+        check("m7 telemetry report includes config, systems, exit & actor/mover counts",
+            rep:find("config=standard",1,true)~=nil and rep:find("exit=viaduct",1,true)~=nil
+            and rep:find("movers=28",1,true)~=nil,rep)
+
+        -- Clean F8 reset restores all M6/M7 state, sheared pieces, debris & beacons.
+        F.reset(p,colStage,false)
+        check("m6+m7 reset restores systems, shutters, crown, sheared parts, debris & loco",
+            dm.broken==0 and not dm.crownExposed and not dm.crownDestroyed
+            and not dm.shutters[1].open and not sysTrack.destroyed and not sysDrive.destroyed
+            and not co.active and not co.escaped and #co.sheared==0 and #co.debris==0
+            and cm.stage=="hunt" and not cm.loco.collapseActive
+            and math.abs((cm.loco.speedScale or 0)-1.0)<0.01 and math.abs(cm.loco.listRollTarget or 99)<0.01)
+
+        -- Replayable Colossus configs via Shift+F8: fortified -> overclocked -> standard.
+        F.reset(p,colStage,true)
+        check("m7 Shift+F8 cycles to fortified config with 1.4x HP scaling",
+            cm.config.name=="fortified" and cm.config.fortified and dm.byId.tracking.maxHp>200,cm.config.name)
+        F.reset(p,colStage,true)
+        check("m7 Shift+F8 cycles to overclocked config (1.18x stride, 45s collapse)",
+            cm.config.name=="overclocked" and cm.config.overclocked
+            and math.abs((cm.loco.speedScale or 0)-1.18)<0.01 and co.duration==45.0,cm.config.name)
+
+        -- Verify collapse timer expiry fails cleanly in overclocked (45 s) mode.
+        Collapse.start(m5Player,cm)
+        for _=1,460 do cm:tick(m5Player,yardPos,0.1,false,nil) end
+        check("m7 collapse timer expiry marks failed and zeroes player health",
+            co.failed and cm.stage=="failed" and m5Player.BP_PlayerTools["Current Player Health"]==0,cm.stage)
+        m5Player.BP_PlayerTools["Current Player Health"]=100
+
+        -- Cycle back to standard and verify clean reset.
+        F.reset(p,colStage,true)
+        check("m7 Shift+F8 wraps back to standard config cleanly",
+            cm.config.name=="standard" and cm.stage=="hunt" and not co.failed,cm.config.name)
+    end
+
+    F.clear(colStage)
+    check("colossus clear removes activeMachine",Col.activeMachine==nil)
+end
 print(string.format("%d passed, %d failed (%d Stack + %d Pit + %d Breakwater actors, %d solid, %d lamps)",pass,fail,#f.actors,#pit.actors,#spill.actors,solid,lamps))
 return fail

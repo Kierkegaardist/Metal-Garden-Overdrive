@@ -166,7 +166,7 @@ function P.contact(a,dir,travel,pos,half,radius)
 end
 function P.tick(p,s,dt,pos)
     local t=p.BP_PlayerTools
-    if #s.queue==0 then
+    if s.arena.wave and #s.queue==0 then
         local clear=true
         for _,e in ipairs(s.enemies) do if not e.dead then clear=false break end end
         if clear then
@@ -194,12 +194,17 @@ function P.tick(p,s,dt,pos)
         local cap=p.CapsuleComponent
         local hit=P.contact(b.pos,b.dir,len(add(wall or nextPos,b.pos,-1)),pos,
             cap:GetScaledCapsuleHalfHeight(),cap:GetScaledCapsuleRadius())
-        if hit then damage(p,pos,b.source,b.amount or 9,0) end
+        if hit then
+            damage(p,pos,b.source,b.amount or 9,0)
+            if b.onHit then b.onHit(p,pos,b) end
+        elseif wall and b.onWall then
+            b.onWall(p,wall,b)
+        end
         if hit or wall or s.time>b.expire then
             W.destroy(b.rope)
             table.remove(s.bolts,i)
         else
-            W.line(p,b,add(nextPos,b.dir,-92),nextPos,17,b.material or "amber")
+            W.line(p,b,add(nextPos,b.dir,-92),nextPos,b.width or 17,b.material or "amber")
             b.pos=nextPos
         end
     end
@@ -238,6 +243,9 @@ function P.drive(p,s,e,ep,pos)
     a:K2_SetActorRotation(rot,false)
     if W.valid(a.Controller) then a.Controller:SetControlRotation(rot) end
     if t-e.born<0.45 then return end
+    if s.arena.crewDrive then
+        return s.arena.crewDrive(p,s,e,ep,pos,dir,dist,ground,detour,damage)
+    end
     if s.arena.pack then
         Pack.animate(e,t,ground)
         if e.hound then return Pack.runner(p,s,e,ep,pos,dir,dist,ground,detour,damage) end

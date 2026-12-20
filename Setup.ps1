@@ -3,7 +3,8 @@ param(
     [ValidateSet('Install','Uninstall')] [string]$Action = 'Install',
     [string]$Game,
     [string]$LoaderZip,
-    [switch]$WithLift
+    [switch]$WithLift,
+    [switch]$WithColossus
 )
 $ErrorActionPreference = 'Stop'
 $shipping = 'MetalGarden\Binaries\Win64\MetalGarden-Win64-Shipping.exe'
@@ -111,7 +112,8 @@ function Set-OverdriveScripts {
             if (!$code.Contains('local liftBackend=nil')) { throw 'Unexpected workshop setting.' }
             [IO.File]::WriteAllText($foundry,$code.Replace('local liftBackend=nil',"local liftBackend='blueprint'"))
         }
-        $meta | Add-Member -NotePropertyName liftHashes -NotePropertyValue $hashes -Force
+        $meta | Add-Member -NotePropertyName liftHashes -NotePropertyValue $liftHashes -Force
+        $meta | Add-Member -NotePropertyName colossusHashes -NotePropertyValue $colossusHashes -Force
         $meta | ConvertTo-Json | Set-Content -LiteralPath "$new\overdrive-install.json" -Encoding ascii
         if ($fresh) {
             Move-Item -LiteralPath $new -Destination "$stage\ue4ss\Mods"
@@ -136,23 +138,39 @@ function Set-OverdriveScripts {
     }
 }
 
-# Change only the three named containers that belong to this installation.
+# Change only the named containers that belong to this installation (Lift & Colossus).
 # Restore the previous set if the script or loader installation fails.
 $paks = "$Game\MetalGarden\Content\Paks\~mods"
-$names = 'pak','ucas','utoc' | ForEach-Object { "MGOverdriveLift_P.$_" }
-$hashes = @{}
+$pakSets = @(
+    @{ prefix = 'MGOverdriveLift_P';     folder = "$PSScriptRoot\Lift";     prop = 'liftHashes';     enabled = [bool]$WithLift },
+    @{ prefix = 'MGOverdriveColossus_P'; folder = "$PSScriptRoot\Colossus"; prop = 'colossusHashes'; enabled = [bool]$WithColossus }
+)
+$liftHashes = @{}
+$colossusHashes = @{}
+$toCopy = @()
 $previous = @()
-foreach ($name in $names) {
-    if ($old.liftHashes.$name -and (Test-Path -LiteralPath "$paks\$name")) {
-        if ((Get-FileHash -LiteralPath "$paks\$name").Hash -ne $old.liftHashes.$name) {
-            throw "Locally modified $name. Back it up and move it out of ~mods first."
+foreach ($set in $pakSets) {
+    $targetHashes = if ($set.prop -eq 'liftHashes') { $liftHashes } else { $colossusHashes }
+    $oldSet = if ($old) { $old.($set.prop) } else { $null }
+    foreach ($ext in 'pak','ucas','utoc') {
+        $name = "$($set.prefix).$ext"
+        if ($oldSet -and $oldSet.$name -and (Test-Path -LiteralPath "$paks\$name")) {
+            if ((Get-FileHash -LiteralPath "$paks\$name").Hash -ne $oldSet.$name) {
+                throw "Locally modified $name. Back it up and move it out of ~mods first."
+            }
+            $previous += $name
+        } elseif ($set.enabled -and (Test-Path -LiteralPath "$paks\$name")) {
+            throw "Unmanaged $name in ~mods. No files changed."
         }
-        $previous += $name
-    } elseif ($WithLift -and (Test-Path -LiteralPath "$paks\$name")) {
-        throw "Unmanaged $name in ~mods. No files changed."
-    }
-    if ($Action -eq 'Install' -and $WithLift) {
-        $hashes[$name] = (Get-FileHash -LiteralPath "$PSScriptRoot\Lift\$name").Hash
+        if ($Action -eq 'Install' -and $set.enabled) {
+            $src = "$($set.folder)\$name"
+            if (!(Test-Path -LiteralPath $src -PathType Leaf)) {
+                throw "Missing package file: $src"
+            }
+            $h = (Get-FileHash -LiteralPath $src).Hash
+            $targetHashes[$name] = $h
+            $toCopy += @{ name = $name; src = $src; hash = $h }
+        }
     }
 }
 $written = @()
@@ -163,12 +181,12 @@ try {
         Move-Item -LiteralPath "$paks\$name" -Destination $backup
         $saved += $name
     }
-    if ($hashes.Count) {
+    if ($toCopy.Count) {
         New-Item -ItemType Directory -Path $paks -Force | Out-Null
-        foreach ($name in $names) {
-            $written += $name
-            Copy-Item -LiteralPath "$PSScriptRoot\Lift\$name" -Destination $paks
-            if ((Get-FileHash -LiteralPath "$paks\$name").Hash -ne $hashes[$name]) { throw "Copy failed for $name" }
+        foreach ($item in $toCopy) {
+            $written += $item.name
+            Copy-Item -LiteralPath $item.src -Destination $paks
+            if ((Get-FileHash -LiteralPath "$paks\$($item.name)").Hash -ne $item.hash) { throw "Copy failed for $($item.name)" }
         }
     }
     Set-OverdriveScripts

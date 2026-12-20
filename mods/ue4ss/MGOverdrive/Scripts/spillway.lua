@@ -38,8 +38,8 @@ function S.recover(p,f,q,ground,dt,attached)
     if f.clock<(f.scan or 0) then return false end
     f.scan=f.clock+0.2
     if ground and not p["Is Player Overlapping Water Surface"] then
-        local floor,n=W.hit(p,q,add(q,v(0,0,-240)))
-        if floor and n.Z>0.82 then
+        local floor,n,actor=W.hit(p,q,add(q,v(0,0,-240)))
+        if floor and n.Z>0.82 and (not f.machine or f.machine:stableFloor(actor)) then
             local h=p.CapsuleComponent:GetScaledCapsuleHalfHeight()
             if h>=100 and not W.hit(p,q,add(q,v(0,0,h+10))) then
                 f.safe=add(floor,v(0,0,h+6))

@@ -32,7 +32,7 @@ local function input(pc)
         melee=down(pc,"ThumbMouseButton2") or down(pc,"Gamepad_RightShoulder"),
         dash=down(pc,"ThumbMouseButton") or down(pc,"LeftAlt"),
         jump=down(pc,"SpaceBar"),reset=down(pc,"F8"),
-        shift=down(pc,"LeftShift")}
+        shift=down(pc,"LeftShift"),kneel=down(pc,"K")}
 end
 local function detach(p,s)
     if s.original then
@@ -129,7 +129,7 @@ local function tick(p,s,dt)
             p:DisableInput(pc)
             s.masked=true
         end
-        if not s.ready or s.liftPending or t<0.25 then return end
+        if not s.ready or s.liftPending or s.arenaPending or t<0.25 then return end
         if not s.course then
             if s.arena and s.arena.prepare and not s.arena.prepare(p,s) then return end
             s.course=F.enter(p,s.arena,s.liftFailed)
@@ -157,7 +157,7 @@ local function tick(p,s,dt)
     local prev=s.prev
     s.prev=k
     local blocked=not p["Is Input Enabled?"] or p["All Input but Looking Disabled?"] or pc:IsMoveInputIgnored()
-    if s.course and F.tick(p,s.course,pos,ground,dt,s.grip and s.grip.latched) then detach(p,s) return end
+    if s.course and F.tick(p,s.course,pos,ground,dt,s.grip and s.grip.latched,s) then detach(p,s) return end
     E.weapons(p,s,k.fire,blocked or p["Is Player on Ladder?"] or p["Is currently Mantling?"])
     E.tick(p,dt)
     if s.arena and p.BP_PlayerTools["Current Player Health"]<=0 then
@@ -173,7 +173,7 @@ local function tick(p,s,dt)
     if s.course and k.reset and not prev.reset then
         detach(p,s)
         if k.shift or s.arena then s.course.index=1 C.reset() E.restart(p,F.origin,s.arena) end
-        F.reset(p,s.course)
+        F.reset(p,s.course,k.shift)
         return
     end
     B.tick(p,s,dt)
@@ -191,6 +191,24 @@ local function tick(p,s,dt)
     local vel=W.copy(m.Velocity)
     s.flow=s.flow or {}
     local f=s.flow
+    local lift=s.course and s.course.lift
+    if s.course and s.course.machine and s.course.machine.toggleKneel and k.kneel and not prev.kneel then
+        s.course.machine:toggleKneel()
+    end
+    local rise=0
+    if lift and ground and lift.deck and (lift.speed or 0)>0 then
+        local _,_,base=W.hit(p,pos,add(pos,v(0,0,-160)))
+        if W.valid(base) and base:GetAddress()==lift.deck:GetAddress() then rise=lift.speed end
+    elseif s.course and s.course.machine and s.course.machine.baseRise and ground then
+        local _,_,base=W.hit(p,pos,add(pos,v(0,0,-180)))
+        if W.valid(base) then rise=math.max(0,s.course.machine:baseRise(base,pos) or 0) end
+    elseif f.rise and f.rise>0 and not ground and k.jump and not prev.jump and vel.Z>200 then
+        -- Native Jump may have entered Falling before ReceiveTick. Only
+        -- restore a missing vertical component, never double an engine launch.
+        vel.Z=math.max(vel.Z,m.JumpZVelocity+f.rise)
+        m.Velocity=vel
+    end
+    f.rise=rise
     Flow.input(f,t,k,prev,ground,vel)
     if k.melee and not prev.melee and t>=(f.meleeAt or 0) then
         B.endGesture(s)
@@ -296,7 +314,7 @@ local function tick(p,s,dt)
         interrupt(p,s)
         m:SetMovementMode(3,0)
         local blast=M.recoil(vel,aim,ground and not sliding)
-        if ground then blast.Z=math.max(blast.Z,115) end
+        if ground then blast.Z=math.max(blast.Z,115)+rise end
         m.Velocity=blast
         return
     end
@@ -315,6 +333,7 @@ local function tick(p,s,dt)
         f.thrust=t+0.115
         if f.jump and ground then d.Z=790 f.jump,f.leap=nil,nil end
         m:SetMovementMode(3,0)
+        d.Z=d.Z+rise
         m.Velocity=d
         B.dash(p,s,add(d,vel,-1),forward,right,ground)
         return
@@ -383,7 +402,7 @@ local function tick(p,s,dt)
             interrupt(p,s)
             f.jump,f.edge,f.leap=nil,nil,nil
             B.push(p,s,"leap",nil,M.dot(wish,right))
-            vel.Z=math.max(vel.Z,height)
+            vel.Z=math.max(vel.Z,height+rise)
             m:SetMovementMode(3,0)
             m.Velocity=vel
             W.sound(p,1.1,true)

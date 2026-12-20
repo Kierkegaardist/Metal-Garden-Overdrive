@@ -43,7 +43,7 @@ function G.release(p,s)
 end
 function G.cast(p,s,eye,aim)
     local reach=s.arena and s.arena.reach or M.cfg.PULL_RANGE
-    local anchor,_,actor=W.hit(p,eye,add(eye,aim,reach))
+    local anchor,_,actor,component=W.hit(p,eye,add(eye,aim,reach))
     local enemy=E.resolve(actor)
     -- The trace already excludes cosmetic lights, trim and cable. Only living
     -- encounter pawns can be tracked. A corpse must not become a fixed point.
@@ -55,9 +55,16 @@ function G.cast(p,s,eye,aim)
     s.gesture=nil -- only transfer ownership once the cast has a valid target
     if s.grip then owner=s.grip.player G.release(p,s) clear(s.grip) end
     s.grip={reach=reach,enemy=enemy,player=owner,anchor=anchor,start=s.time,flight=flight,parts={},traceAt=0,stroke=0,load=0}
+    local machine=s.course and s.course.machine
+    if machine then
+        local follow,fixed,pull=machine:mount(actor,component,anchor)
+        if fixed then s.grip.validate=follow else s.grip.mount=follow end
+        s.grip.pull=pull
+        if follow and machine.zone then s.grip.mountRole=machine.tracked[actor:GetAddress()].role end
+    end
     -- A long rising cast can catch the underside of an overhanging road.
     -- Sample beyond its rim once. Never infer a landing from a vertical face.
-    if s.arena and s.arena.reach and not enemy and anchor.Z>eye.Z+450 then
+    if s.arena and s.arena.reach and not enemy and not s.grip.mount and anchor.Z>eye.Z+450 then
         local dir=W.unit(v(anchor.X-eye.X,anchor.Y-eye.Y,0))
         for _,step in ipairs({400,900,1350}) do
             local inside=add(anchor,dir,step)
@@ -119,14 +126,28 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         if E.resolve(actor)~=g.enemy then G.release(p,s)
         else g.anchor=add(actor:K2_GetActorLocation(),v(0,0,38)) end
     end
+    if g.validate and not g.release and not g.validate() then G.release(p,s) end
+    local baseVelocity
+    if g.mount and not g.release then
+        local point=g.mount()
+        if not point then G.release(p,s)
+        else
+            baseVelocity=M.scale(add(point,g.anchor,-1),1/math.max(dt,0.001))
+            g.anchor=point
+            if W.len(baseVelocity)>3600 then G.release(p,s) return end
+            -- Solve in the contact frame. World velocity already includes
+            -- the impulse on release, including a rotating rim's tangent.
+            vel=add(vel,baseVelocity,-1)
+        end
+    end
     local delta=add(g.anchor,pos,-1)
     local dist=W.len(delta)
     local catch=age-CAST-g.flight
-    if (not g.enemy and dist<155) or dist>(g.reach or M.cfg.PULL_RANGE)+180 then G.release(p,s) end
+    if (not g.enemy and dist<((g.mount or g.pull) and 35 or 155)) or dist>(g.reach or M.cfg.PULL_RANGE)+180 then G.release(p,s) end
     if not g.release and catch>=0 and (g.enemy or s.time>=g.traceAt) then
         g.traceAt=s.time+0.075
-        local obstruction=W.hit(p,eye,g.anchor,g.enemy and g.enemy.actor)
-        if obstruction and W.len(add(obstruction,g.anchor,-1))>(g.enemy and 2 or 65) then G.release(p,s) end
+        local obstruction,_,blocker=W.hit(p,eye,g.anchor,g.enemy and g.enemy.actor)
+        if obstruction and not (g.mount and blocker and g.mount(blocker)) and W.len(add(obstruction,g.anchor,-1))>(g.enemy and 2 or 65) then G.release(p,s) end
     end
     local axis=W.unit(delta)
     local along=M.dot(vel,axis)
@@ -260,13 +281,26 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
             return
         end
     end
+    if g.pull and g.latched and not g.release then
+        if g.pull(p,dt,g.load or 0,g.reel or 0,pos,s) then
+            s.lag=add(s.lag or v(0,0,0),v(0,-3.6,2.1),1)
+            G.release(p,s)
+            return
+        end
+    end
     -- Integrate only time under tension. A short hard bite gives way to steady reel.
     local load=catch-0.014
     if load<=0 then return end
     local step=math.min(dt,load)
     local force=M.tension(load)-M.tension(load-step)
     local nextV
-    local reach=math.min(dist,M.cfg.PULL_RANGE-1)
+    local reach=math.min(dist,(g.reach or M.cfg.PULL_RANGE)-1)
+    -- Colossus casts outgrow the standard winch. Beyond its acceleration
+    -- range only the direction matters, so keep the force solver in range.
+    local colossus=s.course and s.course.machine and s.course.machine.zone
+    if colossus then
+        reach=math.min(reach,M.cfg.PULL_RANGE-1)
+    end
     local hauled=M.pull(vel,M.scale(axis,reach),wish,force,not g.enemy)
     if g.enemy then
         nextV=hauled
@@ -278,9 +312,16 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         -- Take up slack only under motor power. Never reset rope length on
         -- a change of heading. The pendulum retains the transverse velocity.
         local motor=g.reel*g.reel*(3-2*g.reel)
+        if g.mount then motor=motor*clamp((dist-190)/260) end
         local slack=math.max(0,g.rope-dist)
         local reel=math.min((1350+slack*8)*motor,math.max(0,g.rope-180)/step)
         g.rope=g.rope-reel*step
+        -- A slack moving cable exerts no force until the winch takes it up.
+        -- In particular, never cap a free fall in the anchor's frame.
+        if baseVelocity and g.rope>dist+W.len(vel)*step then
+            g.force=0
+            return
+        end
         local arc,tension=M.pendulum(vel,delta,wish,step,g.rope,reel)
         nextV=add(arc,add(hauled,arc,-1),motor)
         g.force=tension*(1-motor)
@@ -291,9 +332,25 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
     if g.enemy and delta.Z>0 then
         nextV.Z=math.max(nextV.Z,math.min(660,delta.Z*3,2200*delta.Z/dist+205))
     end
+    if baseVelocity then
+        -- Holding forward straight down a sighted cable engages the
+        -- climbing brake. Looking or steering away keeps the free swing.
+        if colossus then
+            local brake=facing*clamp((toward-0.7)/0.28)
+            local tangent=add(nextV,axis,-M.dot(nextV,axis))
+            nextV=add(nextV,tangent,math.exp(-9*brake*step)-1)
+        end
+        -- Brake the winch before the hook passes the player's chest.
+        local closing=M.dot(nextV,axis)
+        local limit=math.max(0,dist-245)*4
+        if closing>limit then nextV=add(nextV,axis,limit-closing) end
+        nextV=add(nextV,baseVelocity)
+        local speed=W.len(nextV)
+        if speed>3600 then nextV=M.scale(nextV,3600/speed) end
+    end
     if ground then
         p.CharacterMovement:SetMovementMode(3,0)
-        nextV.Z=math.max(nextV.Z,165)
+        nextV.Z=math.max(nextV.Z,165+(s.flow and s.flow.rise or 0))
     end
     p.CharacterMovement.Velocity=nextV
 end

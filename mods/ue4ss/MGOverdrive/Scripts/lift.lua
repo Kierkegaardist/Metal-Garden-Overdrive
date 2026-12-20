@@ -40,7 +40,8 @@ function Lift:place(z,teleport)
 end
 
 function Lift:reset()
-    self.phase,self.hold,self.running=0,2,false
+    self.phase,self.hold,self.running=0,self.dwell or 2,false
+    self.speed=0
     self:place(0,true)
 end
 
@@ -50,7 +51,9 @@ function Lift:call(up)
 end
 
 function Lift:tick(dt)
+    self.speed=0
     if not self.deck then return end
+    local elapsed=dt
     if not self.running then
         if not self.cycle then return end
         self.hold=self.hold-dt
@@ -60,8 +63,10 @@ function Lift:tick(dt)
     end
     local t=math.max(0,math.min(1,self.phase+(self.up and dt or -dt)/4))
     self.phase=t
-    self:place(900*t*t*(3-2*t),false)
-    if t==0 or t==1 then self.running,self.hold=false,2 end
+    local height=(self.travel or 900)*t*t*(3-2*t)
+    if elapsed>0 then self.speed=(height-self.height)/elapsed end
+    self:place(height,false)
+    if t==0 or t==1 then self.running,self.hold=false,self.dwell or 2 end
 end
 
 function Lift.spawn(p,base,backend)

@@ -432,19 +432,19 @@ do
         return w
     end
     restart(menuPawn)
-    check("three rows",#rows==3 and rows[3]["Main Menu Text"]:ToString()=="Overdrive The Breakwater")
+    check("five rows",#rows==5 and rows[3]["Main Menu Text"]:ToString()=="Overdrive The Breakwater" and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Dredger" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Colossus")
     local click=hooks["/Game/CustomContent/Player/UI/Widget_MainSelection.Widget_MainSelection_C:Call Button Click"]
-    for _,i in ipairs({3,2,1}) do
+    for _,i in ipairs({5,4,3,2,1}) do
         queue={}
         click(param(rows[i]))
         click(param(rows[i]))
         flush(1000)
-        restart(i==3 and campaign or stackPawn)
-        hooks[tickKey](i==3 and param(campaign) or wrap,param(0.016))
-        local expected=i==3 and require("spillway") or i==2 and require("pit") or nil
+        restart(i>=3 and campaign or stackPawn)
+        hooks[tickKey](i>=3 and param(campaign) or wrap,param(0.016))
+        local expected=i==5 and require("colossus") or i==4 and require("dredger") or i==3 and require("spillway") or i==2 and require("pit") or nil
         check("menu routes row "..i,api.phase()=="playing" and selectedLayout==expected)
         restart(menuPawn)
-        check("return from row "..i,#rows==3 and not require("guard").armed())
+        check("return from row "..i,#rows==5 and not require("guard").armed())
     end
 end
 -- A crash leaves a copy; never overwrite a possibly newer save at startup.
@@ -493,6 +493,33 @@ do
     G.cast(pawn,state,zero,aim)
     check("dead pawn is not terrain",not state.grip)
     E.member=member
+end
+-- Moving contacts must never turn slack into a push or pay velocity twice.
+do
+    E.resolve=function() end
+    local aim=V(0,0,1)
+    local right=V(0,1,0)
+    local function step(point,rope,velocity)
+        local state={time=0}
+        W.hit=function() return V(0,0,1500),zero end
+        G.cast(pawn,state,zero,aim)
+        W.hit=function() end
+        state.time=1
+        state.grip.mount=function() return point end
+        state.grip.rope=rope
+        pawn.CharacterMovement.Velocity=velocity
+        G.tick(pawn,state,1/60,zero,aim,right,zero,velocity,zero,false)
+        return state,pawn.CharacterMovement.Velocity
+    end
+    local state,vel=step(V(0,0,1250),1500,zero)
+    check("fast plunge opens latch",state.grip.release and len(vel)==0)
+    local free=V(0,0,-2000)
+    state,vel=step(V(0,0,1540),2500,free)
+    check("slack moving line preserves fall",len(diff(vel,free))<0.01)
+    state,vel=step(V(0,0,1540),1500,zero)
+    check("taut haul bounded",vel.Z>0 and len(vel)<=3600.01)
+    G.release(pawn,state)
+    check("release preserves impulse once",len(diff(pawn.CharacterMovement.Velocity,vel))<0.01)
 end
 for _,scenario in ipairs({"hold","early","ceiling","dead","cover"}) do
     local state={time=0}

@@ -2,7 +2,8 @@
 param(
     [ValidateSet('Install','Uninstall')] [string]$Action = 'Install',
     [string]$Game,
-    [string]$LoaderZip
+    [string]$LoaderZip,
+    [switch]$WithLift
 )
 $ErrorActionPreference = 'Stop'
 $shipping = 'MetalGarden\Binaries\Win64\MetalGarden-Win64-Shipping.exe'
@@ -69,59 +70,112 @@ $id = [guid]::NewGuid().ToString('N')
 $backup = "$bin\Overdrive-Backups\$id"
 $stage = "$bin\.overdrive-$id"
 $source = "$PSScriptRoot\mods\ue4ss\MGOverdrive\Scripts"
-if ($Action -eq 'Uninstall') {
-    $removeLoader = $false
-    if ($old.owned -and (Get-FileHash -LiteralPath $proxy).Hash -eq $old.proxyHash) {
-        $others = Get-ChildItem -LiteralPath "$loader\Mods" -Force | Where-Object { $_.Name -notin $old.stock -and $_.Name -ne 'MGOverdrive' }
-        $removeLoader = !$others -and (Get-FileHash -LiteralPath "$loader\Mods\mods.txt").Hash -eq $old.configHash
-    }
-    New-Item -ItemType Directory -Path $backup | Out-Null
-    if ($removeLoader) {
-        Move-Item -LiteralPath $proxy -Destination $backup
-        try { Move-Item -LiteralPath $loader -Destination $backup }
-        catch { Move-Item -LiteralPath "$backup\dwmapi.dll" -Destination $proxy; throw }
-    } else {
-        Move-Item -LiteralPath $mod -Destination $backup
-        Write-Host 'Kept the shared or changed UE4SS installation.'
-    }
-    Write-Host "Overdrive removed. Backup in $backup"
-    return
-}
-if (!(Test-Path -LiteralPath "$source\main.lua")) { throw 'Extract the entire Overdrive ZIP first.' }
-New-Item -ItemType Directory -Path $stage | Out-Null
-try {
-    $meta = @{format=1; owned=$false}
-    if ($fresh) {
-        Get-Loader $stage
-        $meta.owned = $true
-        $meta.stock = @(Get-ChildItem -LiteralPath "$stage\ue4ss\Mods" -Force | ForEach-Object { $_.Name })
-        $meta.proxyHash = (Get-FileHash -LiteralPath "$stage\dwmapi.dll").Hash
-        $meta.configHash = (Get-FileHash -LiteralPath "$stage\ue4ss\Mods\mods.txt").Hash
-    } elseif ($old) { $meta = $old }
-    $new = "$stage\MGOverdrive"
-    New-Item -ItemType Directory -Path "$new\Scripts" | Out-Null
-    Get-ChildItem -LiteralPath $source -Filter '*.lua' -File | Where-Object Name -ne 'overdrive_test.lua' |
-        Copy-Item -Destination "$new\Scripts"
-    New-Item -ItemType File -Path "$new\enabled.txt" | Out-Null
-    $meta | ConvertTo-Json | Set-Content -LiteralPath "$new\overdrive-install.json" -Encoding ascii
-    if ($fresh) {
-        Move-Item -LiteralPath $new -Destination "$stage\ue4ss\Mods"
-        Move-Item -LiteralPath "$stage\ue4ss" -Destination $loader
-        try { Move-Item -LiteralPath "$stage\dwmapi.dll" -Destination $proxy }
-        catch { Move-Item -LiteralPath $loader -Destination "$stage\ue4ss"; throw }
-    } else {
-        if ($old) {
-            New-Item -ItemType Directory -Path $backup | Out-Null
-            Move-Item -LiteralPath $mod -Destination $backup
-            Write-Host "Previous scripts saved in $backup"
+function Set-OverdriveScripts {
+    if ($Action -eq 'Uninstall') {
+        $removeLoader = $false
+        if ($old.owned -and (Get-FileHash -LiteralPath $proxy).Hash -eq $old.proxyHash) {
+            $others = Get-ChildItem -LiteralPath "$loader\Mods" -Force | Where-Object { $_.Name -notin $old.stock -and $_.Name -ne 'MGOverdrive' }
+            $removeLoader = !$others -and (Get-FileHash -LiteralPath "$loader\Mods\mods.txt").Hash -eq $old.configHash
         }
-        try { Move-Item -LiteralPath $new -Destination $mod }
-        catch { if ($old) { Move-Item -LiteralPath "$backup\MGOverdrive" -Destination $mod }; throw }
+        New-Item -ItemType Directory -Path $backup -Force | Out-Null
+        if ($removeLoader) {
+            Move-Item -LiteralPath $proxy -Destination $backup
+            try { Move-Item -LiteralPath $loader -Destination $backup }
+            catch { Move-Item -LiteralPath "$backup\dwmapi.dll" -Destination $proxy; throw }
+        } else {
+            Move-Item -LiteralPath $mod -Destination $backup
+            Write-Host 'Kept the shared or changed UE4SS installation.'
+        }
+        Write-Host "Overdrive removed. Backup in $backup"
+        return
     }
-    Write-Host 'Installed. Launch Metal Garden from Steam and select an Overdrive entry on the main menu.'
-} finally {
-    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -eq $bin -and
-        [IO.Path]::GetFileName($stage) -eq ".overdrive-$id") {
-        Remove-Item -LiteralPath $stage -Recurse -Force
+    if (!(Test-Path -LiteralPath "$source\main.lua")) { throw 'Extract the entire Overdrive ZIP first.' }
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        $meta = @{format=1; owned=$false}
+        if ($fresh) {
+            Get-Loader $stage
+            $meta.owned = $true
+            $meta.stock = @(Get-ChildItem -LiteralPath "$stage\ue4ss\Mods" -Force | ForEach-Object { $_.Name })
+            $meta.proxyHash = (Get-FileHash -LiteralPath "$stage\dwmapi.dll").Hash
+            $meta.configHash = (Get-FileHash -LiteralPath "$stage\ue4ss\Mods\mods.txt").Hash
+        } elseif ($old) { $meta = $old }
+        $new = "$stage\MGOverdrive"
+        New-Item -ItemType Directory -Path "$new\Scripts" | Out-Null
+        Get-ChildItem -LiteralPath $source -Filter '*.lua' -File | Where-Object Name -ne 'overdrive_test.lua' |
+            Copy-Item -Destination "$new\Scripts"
+        New-Item -ItemType File -Path "$new\enabled.txt" | Out-Null
+        if ($WithLift) {
+            $foundry = "$new\Scripts\foundry.lua"
+            $code = [IO.File]::ReadAllText($foundry)
+            if (!$code.Contains('local liftBackend=nil')) { throw 'Unexpected workshop setting.' }
+            [IO.File]::WriteAllText($foundry,$code.Replace('local liftBackend=nil',"local liftBackend='blueprint'"))
+        }
+        $meta | Add-Member -NotePropertyName liftHashes -NotePropertyValue $hashes -Force
+        $meta | ConvertTo-Json | Set-Content -LiteralPath "$new\overdrive-install.json" -Encoding ascii
+        if ($fresh) {
+            Move-Item -LiteralPath $new -Destination "$stage\ue4ss\Mods"
+            Move-Item -LiteralPath "$stage\ue4ss" -Destination $loader
+            try { Move-Item -LiteralPath "$stage\dwmapi.dll" -Destination $proxy }
+            catch { Move-Item -LiteralPath $loader -Destination "$stage\ue4ss"; throw }
+        } else {
+            if ($old) {
+                New-Item -ItemType Directory -Path $backup -Force | Out-Null
+                Move-Item -LiteralPath $mod -Destination $backup
+                Write-Host "Previous scripts saved in $backup"
+            }
+            try { Move-Item -LiteralPath $new -Destination $mod }
+            catch { if ($old) { Move-Item -LiteralPath "$backup\MGOverdrive" -Destination $mod }; throw }
+        }
+        Write-Host 'Installed. Launch Metal Garden from Steam and select an Overdrive entry on the main menu.'
+    } finally {
+        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -eq $bin -and
+            [IO.Path]::GetFileName($stage) -eq ".overdrive-$id") {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+        }
     }
+}
+
+# Change only the three named containers that belong to this installation.
+# Restore the previous set if the script or loader installation fails.
+$paks = "$Game\MetalGarden\Content\Paks\~mods"
+$names = 'pak','ucas','utoc' | ForEach-Object { "MGOverdriveLift_P.$_" }
+$hashes = @{}
+$previous = @()
+foreach ($name in $names) {
+    if ($old.liftHashes.$name -and (Test-Path -LiteralPath "$paks\$name")) {
+        if ((Get-FileHash -LiteralPath "$paks\$name").Hash -ne $old.liftHashes.$name) {
+            throw "Locally modified $name. Back it up and move it out of ~mods first."
+        }
+        $previous += $name
+    } elseif ($WithLift -and (Test-Path -LiteralPath "$paks\$name")) {
+        throw "Unmanaged $name in ~mods. No files changed."
+    }
+    if ($Action -eq 'Install' -and $WithLift) {
+        $hashes[$name] = (Get-FileHash -LiteralPath "$PSScriptRoot\Lift\$name").Hash
+    }
+}
+$written = @()
+$saved = @()
+try {
+    if ($previous.Count) { New-Item -ItemType Directory -Path $backup -Force | Out-Null }
+    foreach ($name in $previous) {
+        Move-Item -LiteralPath "$paks\$name" -Destination $backup
+        $saved += $name
+    }
+    if ($hashes.Count) {
+        New-Item -ItemType Directory -Path $paks -Force | Out-Null
+        foreach ($name in $names) {
+            $written += $name
+            Copy-Item -LiteralPath "$PSScriptRoot\Lift\$name" -Destination $paks
+            if ((Get-FileHash -LiteralPath "$paks\$name").Hash -ne $hashes[$name]) { throw "Copy failed for $name" }
+        }
+    }
+    Set-OverdriveScripts
+} catch {
+    foreach ($name in $written) {
+        if (Test-Path -LiteralPath "$paks\$name") { Remove-Item -LiteralPath "$paks\$name" }
+    }
+    foreach ($name in $saved) { Move-Item -LiteralPath "$backup\$name" -Destination $paks }
+    throw
 }

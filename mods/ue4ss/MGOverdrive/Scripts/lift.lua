@@ -4,12 +4,22 @@ local v=W.v
 local Lift={}
 Lift.__index=Lift
 local folder="/Game/MGOverdrive/Lift/"
-local function load(name)
-    local path=folder..name.."."..name
+local function lookup(name,suffix,preload)
+    local path=folder..name.."."..name..(suffix or "")
     local obj=StaticFindObject(path)
-    if not W.valid(obj) then obj=LoadAsset(path) end
+    -- Synchronous registry loads can stall inside ReceiveTick. Only the
+    -- queued preparation callback may load a package.
+    if preload and not W.valid(obj) then
+        print("[OD] loading ",path,"\n")
+        local registry=StaticFindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
+        obj=registry:GetAsset({ObjectPath=FName(path,EFindName.FNAME_Add)})
+    end
     assert(W.valid(obj),"missing lift asset "..path)
     return obj
+end
+function Lift.prepare(backend)
+    if backend=="mesh" then return lookup("SM_CageDeck",nil,true) end
+    if backend=="blueprint" then return lookup("BP_CageLift","_C",true) end
 end
 
 function Lift:destroy()
@@ -75,13 +85,11 @@ function Lift.spawn(p,base,backend)
         else
             local cls,mesh
             if backend=="mesh" then
-                mesh=load("SM_CageDeck")
+                mesh=lookup("SM_CageDeck")
                 cls=StaticFindObject("/Script/Engine.StaticMeshActor")
             else
                 assert(backend=="blueprint","unknown lift backend")
-                local path=folder.."BP_CageLift.BP_CageLift_C"
-                cls=StaticFindObject(path)
-                if not W.valid(cls) then cls=LoadAsset(path) end
+                cls=lookup("BP_CageLift","_C")
             end
             assert(W.valid(cls),"missing lift class")
             self.deck=record(p:GetWorld():SpawnActor(cls,base,{}),v(0,0,0))

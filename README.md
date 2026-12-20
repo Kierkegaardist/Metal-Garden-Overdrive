@@ -1,6 +1,6 @@
 ﻿# Metal Garden Overdrive
 
-**[Download the Windows beta](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.1.0-beta.1/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
+**[Download the Windows beta with the lift workshop](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.2.0-beta.1/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
 
 Turn a sprint into a slide, hook the beam above you, then let go at the bottom of the swing to launch across the gap. Overdrive adds three challenge modes to the main menu of [Metal Garden](https://store.steampowered.com/app/3539440/). Start with **The Stack** to learn the grapple.
 
@@ -16,10 +16,16 @@ You need the Windows Steam game, Windows PowerShell 5.1 and internet access for 
 
 1. Close Metal Garden. Back up your campaign saves before trying the beta.
 2. Download **Metal-Garden-Overdrive.zip** above. Right-click it and choose **Extract All**.
-3. Open the extracted folder and double-click **Install.cmd**. If prompted, select the folder containing **MetalGarden.exe**. Steam's **Manage → Browse local files** opens that folder.
+3. Double-click **Install-With-Lift.cmd** for the workshop or **Install.cmd** for the three standard modes. If prompted, select the folder containing **MetalGarden.exe**. Steam's **Manage → Browse local files** opens that folder.
 4. Start the game normally through Steam. Choose **Overdrive The Stack**, **Overdrive The Pit** or **Overdrive The Breakwater**.
 
 Keep the extracted folder for removal. The scripts are unsigned and readable. Review [Setup.ps1](Setup.ps1) before running if you want to inspect the changes.
+
+## Ride the new lift
+
+With the workshop installed, enter **Overdrive The Stack** and turn right on the starting platform. Walk onto the steel deck during its two-second stop. It takes four seconds to climb nine metres. Jump near the top or ride it back down. If you miss it, press **F8** to reset the deck and your checkpoint.
+
+The workshop adds a moving platform beside the existing course. You can switch back by running **Install.cmd** with the game closed. Use the uninstaller from this release so it can also remove the three lift files under `MetalGarden\Content\Paks\~mods`.
 
 ## First run
 
@@ -41,7 +47,7 @@ The pistol works as a six-shot revolver. The two-shell shotgun fires a wide hori
 
 Overdrive arms its campaign guard on entry to a challenge. It redirects campaign slot writes, suppresses achievement progress during the run and restores campaign state on return. Options you change can persist. Use **F7** to leave cleanly. Keep a backup in case of crashes, game updates or conflicts with other mods.
 
-This is an unofficial beta. The latest grapple, weapon and animation changes still need live playtesting. The industrial lift workshop is disabled. The Dredger is not in this release.
+This is an unofficial beta. The lift was tested in the Windows game with Steam disabled, including repeated entry, movement, jumping, reset and save isolation. Online achievement behavior and compatibility with other mods remain unverified. The Dredger is not in this release.
 
 ## Update or remove
 
@@ -72,4 +78,4 @@ python tools/tests/run_lua_tests.py
 python tools/tests/run_course_tests.py
 ```
 
-These checks use simulated game objects. They cannot establish in-game compatibility. This repository distributes original mod scripts and setup tools. The game and UE4SS are separate projects belonging to their respective authors.
+These checks use simulated game objects. They cannot establish in-game compatibility. The [Lift](Lift) folder holds the original cooked deck, materials and Blueprint. [lift.lua](mods/ue4ss/MGOverdrive/Scripts/lift.lua) controls motion. The game and UE4SS are separate projects belonging to their respective authors.

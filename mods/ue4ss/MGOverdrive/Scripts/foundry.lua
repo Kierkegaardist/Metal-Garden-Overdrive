@@ -3,6 +3,16 @@ local stack=require("course")
 local v=W.v
 local F={}
 local liftBackend=nil -- opt-in Stack workshop: "native", "mesh" or "blueprint"
+function F.prepare(s)
+    if not s.arena and liftBackend then
+        s.liftPending=true
+        ExecuteInGameThread(function()
+            local ok,result=pcall(function() return require("lift").prepare(liftBackend) end)
+            if not ok then print("[OD] lift unavailable ",result,"\n") s.liftFailed=true end
+            s.liftPending=false
+        end)
+    end
+end
 local base=v(0,0,32000)
 F.origin=base
 local function point(a) return W.add(base,v(a[1],a[2],a[3])) end
@@ -87,7 +97,7 @@ function F.checkpointTrims(i,layout)
     return out
 end
 
-function F.enter(p,arena)
+function F.enter(p,arena,liftFailed)
     local layout=arena or stack
     local f={actors={},index=1,layout=layout}
     base=layout.origin or v(0,0,32000)
@@ -114,7 +124,7 @@ function F.enter(p,arena)
             for _,t in ipairs(F.checkpointTrims(i,layout)) do box(W.add(a,t[1]),t[2],t[3],false) end
         end
         for _,l in ipairs(layout.lamps) do f.actors[#f.actors+1]=W.lamp(p,point(l),l[4]) end
-        if layout==stack and liftBackend then
+        if layout==stack and liftBackend and not liftFailed then
             local built,result=pcall(function()
                 return require("lift").spawn(p,point({0,700,0}),liftBackend)
             end)

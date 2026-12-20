@@ -2,6 +2,12 @@
 !/.gitignore
 !/README.md
 !/Install.cmd
+!/Install-With-Lift.cmd
+!/Lift/
+/Lift/*
+!/Lift/MGOverdriveLift_P.pak
+!/Lift/MGOverdriveLift_P.ucas
+!/Lift/MGOverdriveLift_P.utoc
 !/Uninstall.cmd
 !/Setup.ps1
 !/mods/

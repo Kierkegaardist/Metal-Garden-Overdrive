@@ -129,10 +129,10 @@ local function tick(p,s,dt)
             p:DisableInput(pc)
             s.masked=true
         end
-        if not s.ready or t<0.25 then return end
+        if not s.ready or s.liftPending or t<0.25 then return end
         if not s.course then
             if s.arena and s.arena.prepare and not s.arena.prepare(p,s) then return end
-            s.course=F.enter(p,s.arena)
+            s.course=F.enter(p,s.arena,s.liftFailed)
             return
         end
         if not ground or W.len(add(pos,F.origin,-1))>200 then return end
@@ -413,6 +413,7 @@ local function run(obj,delta,quit,arena)
         state.quit=quit
         state.arena=arena
         W.prepare(state,true)
+        F.prepare(state)
         print("[OD] player ready\n")
     end
     if state.failed then return end

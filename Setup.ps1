@@ -1,0 +1,127 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Install','Uninstall')] [string]$Action = 'Install',
+    [string]$Game,
+    [string]$LoaderZip
+)
+$ErrorActionPreference = 'Stop'
+$shipping = 'MetalGarden\Binaries\Win64\MetalGarden-Win64-Shipping.exe'
+function Find-Game {
+    $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+    if ($steam) {
+        $libraries = @($steam)
+        foreach ($line in (Get-Content "$steam\steamapps\libraryfolders.vdf" -ErrorAction SilentlyContinue)) {
+            if ($line -match '"path"\s+"([^"]+)"') { $libraries += $Matches[1].Replace('\\','\') }
+        }
+        foreach ($library in ($libraries | Select-Object -Unique)) {
+            $folder = "$library\steamapps\common\Metal Garden"
+            if (Test-Path -LiteralPath "$folder\$shipping" -PathType Leaf) { return $folder }
+        }
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object Windows.Forms.FolderBrowserDialog
+    $dialog.Description = 'Select your Metal Garden folder (the one containing MetalGarden.exe)'
+    $dialog.ShowNewFolderButton = $false
+    if ($dialog.ShowDialog() -ne 'OK') { throw 'No folder selected.' }
+    return $dialog.SelectedPath
+}
+function Get-Loader($stage) {
+    $zip = $LoaderZip
+    if (!$zip) {
+        $zip = "$stage\loader.zip"
+        $ProgressPreference = 'SilentlyContinue'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Write-Host 'Downloading UE4SS 4.0.0 from its official GitHub release...'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/UE4SS_v4.0.0.zip' -OutFile $zip
+    }
+    if ((Get-FileHash -LiteralPath $zip).Hash -ne '251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45') {
+        throw 'UE4SS archive checksum mismatch. No files installed.'
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $stage
+    # Keep optional console, cheat and debug bindings off on fresh installs.
+    'MGOverdrive : 1' | Set-Content -LiteralPath "$stage\ue4ss\Mods\mods.txt" -Encoding ascii
+}
+if (Get-Process -Name 'MetalGarden','MetalGarden-Win64-Shipping' -ErrorAction SilentlyContinue) {
+    throw 'Close Metal Garden first.'
+}
+if (!$Game) { $Game = Find-Game }
+if (!(Test-Path -LiteralPath "$Game\$shipping" -PathType Leaf)) { throw "Metal Garden not found in $Game" }
+$bin = Split-Path -LiteralPath (Get-Item -LiteralPath "$Game\$shipping").FullName
+$loader = "$bin\ue4ss"
+$proxy = "$bin\dwmapi.dll"
+$mod = "$loader\Mods\MGOverdrive"
+$receipt = "$mod\overdrive-install.json"
+$old = $null
+Write-Host "$Action Overdrive in $Game"
+if (Test-Path -LiteralPath $mod) {
+    if (!(Test-Path -LiteralPath $receipt)) { throw 'Manual MGOverdrive installation found. Back it up and move it out of Mods first.' }
+    $old = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+    if ($old.format -ne 1) { throw 'Unknown Overdrive installation format.' }
+} elseif ($Action -eq 'Uninstall') { Write-Host 'Already uninstalled.'; return }
+$fresh = !(Test-Path -LiteralPath $loader) -and !(Test-Path -LiteralPath $proxy)
+if (!$fresh -and (!(Test-Path -LiteralPath "$loader\UE4SS.dll") -or !(Test-Path -LiteralPath $proxy))) {
+    throw 'Found a conflicting proxy DLL or incomplete UE4SS installation. No files changed.'
+}
+if (!$fresh -and $Action -eq 'Install' -and (Select-String -LiteralPath "$loader\Mods\mods.txt" -Pattern '^\s*MGOverdrive\s*:\s*0')) {
+    throw 'MGOverdrive is disabled in your mods.txt. Enable it before installing.'
+}
+$id = [guid]::NewGuid().ToString('N')
+$backup = "$bin\Overdrive-Backups\$id"
+$stage = "$bin\.overdrive-$id"
+$source = "$PSScriptRoot\mods\ue4ss\MGOverdrive\Scripts"
+if ($Action -eq 'Uninstall') {
+    $removeLoader = $false
+    if ($old.owned -and (Get-FileHash -LiteralPath $proxy).Hash -eq $old.proxyHash) {
+        $others = Get-ChildItem -LiteralPath "$loader\Mods" -Force | Where-Object { $_.Name -notin $old.stock -and $_.Name -ne 'MGOverdrive' }
+        $removeLoader = !$others -and (Get-FileHash -LiteralPath "$loader\Mods\mods.txt").Hash -eq $old.configHash
+    }
+    New-Item -ItemType Directory -Path $backup | Out-Null
+    if ($removeLoader) {
+        Move-Item -LiteralPath $proxy -Destination $backup
+        try { Move-Item -LiteralPath $loader -Destination $backup }
+        catch { Move-Item -LiteralPath "$backup\dwmapi.dll" -Destination $proxy; throw }
+    } else {
+        Move-Item -LiteralPath $mod -Destination $backup
+        Write-Host 'Kept the shared or changed UE4SS installation.'
+    }
+    Write-Host "Overdrive removed. Backup in $backup"
+    return
+}
+if (!(Test-Path -LiteralPath "$source\main.lua")) { throw 'Extract the entire Overdrive ZIP first.' }
+New-Item -ItemType Directory -Path $stage | Out-Null
+try {
+    $meta = @{format=1; owned=$false}
+    if ($fresh) {
+        Get-Loader $stage
+        $meta.owned = $true
+        $meta.stock = @(Get-ChildItem -LiteralPath "$stage\ue4ss\Mods" -Force | ForEach-Object { $_.Name })
+        $meta.proxyHash = (Get-FileHash -LiteralPath "$stage\dwmapi.dll").Hash
+        $meta.configHash = (Get-FileHash -LiteralPath "$stage\ue4ss\Mods\mods.txt").Hash
+    } elseif ($old) { $meta = $old }
+    $new = "$stage\MGOverdrive"
+    New-Item -ItemType Directory -Path "$new\Scripts" | Out-Null
+    Get-ChildItem -LiteralPath $source -Filter '*.lua' -File | Where-Object Name -ne 'overdrive_test.lua' |
+        Copy-Item -Destination "$new\Scripts"
+    New-Item -ItemType File -Path "$new\enabled.txt" | Out-Null
+    $meta | ConvertTo-Json | Set-Content -LiteralPath "$new\overdrive-install.json" -Encoding ascii
+    if ($fresh) {
+        Move-Item -LiteralPath $new -Destination "$stage\ue4ss\Mods"
+        Move-Item -LiteralPath "$stage\ue4ss" -Destination $loader
+        try { Move-Item -LiteralPath "$stage\dwmapi.dll" -Destination $proxy }
+        catch { Move-Item -LiteralPath $loader -Destination "$stage\ue4ss"; throw }
+    } else {
+        if ($old) {
+            New-Item -ItemType Directory -Path $backup | Out-Null
+            Move-Item -LiteralPath $mod -Destination $backup
+            Write-Host "Previous scripts saved in $backup"
+        }
+        try { Move-Item -LiteralPath $new -Destination $mod }
+        catch { if ($old) { Move-Item -LiteralPath "$backup\MGOverdrive" -Destination $mod }; throw }
+    }
+    Write-Host 'Installed. Launch Metal Garden from Steam and select an Overdrive entry on the main menu.'
+} finally {
+    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -eq $bin -and
+        [IO.Path]::GetFileName($stage) -eq ".overdrive-$id") {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+}

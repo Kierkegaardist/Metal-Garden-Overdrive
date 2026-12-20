@@ -1,0 +1,300 @@
+local W,M,A=require("world"),require("motion"),require("arm")
+local E=require("encounters")
+local G={}
+local v,add=W.v,W.add
+local WIND,CAST,RELEASE=0.058,0.112,0.235
+local function clamp(x) return math.max(0,math.min(1,x)) end
+local function blend(x,target,dt,rate)
+    return (x or 0)+(target-(x or 0))*(1-math.exp(-dt*rate))
+end
+local function clear(g)
+    for _,piece in ipairs(g.parts) do W.destroy(piece.rope) end
+    g.parts={}
+end
+function G.updateVault(p,s,force)
+    if s.vault and (force or s.time>=s.vault.untilTime) then
+        if W.valid(s.vault.actor) then p.CapsuleComponent:IgnoreActorWhenMoving(s.vault.actor,false) end
+        s.vault=nil
+    end
+end
+-- A movement gesture already posing the same arm keeps it: its owner resets it.
+local function handedOff(s,g)
+    return s.gesture and s.gesture.p==g.player
+end
+function G.reset(p,s)
+    if s.grip then
+        if s.grip.resume then s.grip.resume() end
+        clear(s.grip)
+        if not handedOff(s,s.grip) then A.reset(s.grip.player) end
+        s.grip=nil
+    end
+end
+function G.release(p,s)
+    local g=s.grip
+    if not g or g.release then return end
+    if g.resume then g.resume() g.resume=nil end
+    g.release=s.time
+    g.from=g.tip
+    if g.latched then
+        local load=g.load or 0
+        s.lag=add(s.lag or v(0,0,0),v(1.6*(g.side or 0),-2.4,1.3),load)
+    end
+    g.latched=false
+end
+function G.cast(p,s,eye,aim)
+    local reach=s.arena and s.arena.reach or M.cfg.PULL_RANGE
+    local anchor,_,actor=W.hit(p,eye,add(eye,aim,reach))
+    local enemy=E.resolve(actor)
+    -- The trace already excludes cosmetic lights, trim and cable. Only living
+    -- encounter pawns can be tracked. A corpse must not become a fixed point.
+    if not anchor or (not enemy and E.member(actor)) or W.len(add(anchor,eye,-1))<130 then
+        return
+    end
+    local flight=0.032+W.len(add(anchor,eye,-1))/31500
+    local owner=s.armOwner or p
+    s.gesture=nil -- only transfer ownership once the cast has a valid target
+    if s.grip then owner=s.grip.player G.release(p,s) clear(s.grip) end
+    s.grip={reach=reach,enemy=enemy,player=owner,anchor=anchor,start=s.time,flight=flight,parts={},traceAt=0,stroke=0,load=0}
+    -- A long rising cast can catch the underside of an overhanging road.
+    -- Sample beyond its rim once. Never infer a landing from a vertical face.
+    if s.arena and s.arena.reach and not enemy and anchor.Z>eye.Z+450 then
+        local dir=W.unit(v(anchor.X-eye.X,anchor.Y-eye.Y,0))
+        for _,step in ipairs({400,900,1350}) do
+            local inside=add(anchor,dir,step)
+            local top,n=W.hit(p,add(inside,v(0,0,1800)),add(inside,v(0,0,-300)))
+            if top and n.Z>0.82 and top.Z>=anchor.Z-60 and top.Z-anchor.Z<950 then
+                -- A hit under a deck may be well behind the near edge.
+                for back=200,2400,200 do
+                    local test=add(anchor,dir,-back)
+                    local lip,normal=W.hit(p,add(test,v(0,0,1250)),add(test,v(0,0,-200)))
+                    if not lip or normal.Z<0.7 or math.abs(lip.Z-top.Z)>350 then break end
+                    top=lip
+                end
+                s.grip.rim=top
+                break
+            end
+        end
+    end
+
+end
+-- A traveling bow follows the cast, closes at the anchor and runs back
+-- toward the wrist. The endpoints stay fixed even in a tight turn.
+local function cable(p,g,a,b,slack,right,wave,sweep,open)
+    local d=add(b,a,-1)
+    local dir=W.unit(d)
+    local axis=W.unit(add(right,dir,-M.dot(dir,right)))
+    local prev=a
+    local function segment(i,x,y,width,mat)
+        g.parts[i]=g.parts[i] or {}
+        W.line(p,g.parts[i],x,y,width,mat)
+    end
+    for i=1,8 do
+        local u=i/8
+        local arc=4*u*(1-u)
+        local q=add(a,d,u)
+        q.Z=q.Z-slack*arc
+        q=add(q,axis,arc*sweep*math.sin(5.2*u-wave))
+        segment(i,prev,q,1.2,"amber")
+        prev=q
+    end
+    segment(9,add(b,dir,-31),b,5,"brace")
+    for i=10,11 do
+        local tine=add(add(b,dir,-22+10*open),axis,(i==10 and -1 or 1)*(4+10*open))
+        segment(i,b,tine,3,"brace")
+    end
+end
+function G.contact(prev,delta)
+    prev=prev or delta
+    local step=add(delta,prev,-1)
+    local t=math.max(0,math.min(1,-M.dot(prev,step)/math.max(0.001,M.dot(step,step))))
+    return W.len(add(prev,step,t))<=188
+end
+function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
+    local g=s.grip
+    if not g then return end
+    local age=s.time-g.start
+    if g.resume and s.time>=g.resumeAt then g.resume() g.resume=nil end
+    if g.enemy and not g.release then
+        local actor=g.enemy.actor
+        if E.resolve(actor)~=g.enemy then G.release(p,s)
+        else g.anchor=add(actor:K2_GetActorLocation(),v(0,0,38)) end
+    end
+    local delta=add(g.anchor,pos,-1)
+    local dist=W.len(delta)
+    local catch=age-CAST-g.flight
+    if (not g.enemy and dist<155) or dist>(g.reach or M.cfg.PULL_RANGE)+180 then G.release(p,s) end
+    if not g.release and catch>=0 and (g.enemy or s.time>=g.traceAt) then
+        g.traceAt=s.time+0.075
+        local obstruction=W.hit(p,eye,g.anchor,g.enemy and g.enemy.actor)
+        if obstruction and W.len(add(obstruction,g.anchor,-1))>(g.enemy and 2 or 65) then G.release(p,s) end
+    end
+    local axis=W.unit(delta)
+    local along=M.dot(vel,axis)
+    local lateral=M.dot(vel,right)-along*M.dot(axis,right)
+    local side=M.dot(axis,right)
+    g.side=blend(g.side,side,dt,16)
+    g.bank=blend(g.bank,math.max(-1,math.min(1,lateral/1750)),dt,12)
+    -- Sight the anchor to shorten the line. Turning through the arc and
+    -- driving across it pay out the motor while the cable still takes load.
+    local sight=M.dot(aim,W.unit(add(g.anchor,eye,-1)))
+    local facing=clamp((sight-0.84)/0.15)
+    local toward=M.dot(wish,W.unit(v(axis.X,axis.Y,0)))
+    local across=math.abs(wish.X*axis.Y-wish.Y*axis.X)/math.max(0.25,M.hlen(axis))
+    local tangent=W.len(add(vel,axis,-along))
+    local coast=clamp(tangent/1750)
+    local intent=clamp(0.78*facing+0.29*toward-0.62*across-0.32*coast+0.08)
+    if g.enemy then intent=1 end
+    g.reel=blend(g.reel or intent,intent,dt,10)
+    local swing=not g.enemy
+    local bite=catch>=0 and math.exp(-catch*12) or 0
+    local phase,u
+    if g.release then
+        phase,u="release",(s.time-g.release)/RELEASE
+        if u>=1 then G.reset(p,s) return end
+    elseif age<WIND then phase,u="windup",age/WIND
+    elseif age<CAST then phase,u="throw",(age-WIND)/(CAST-WIND)
+    elseif catch<0 then phase,u="flight",(age-CAST)/g.flight
+    elseif catch<0.125 then phase,u="catch",catch/0.125
+    else phase,u="pull",math.min(1,(catch-0.125)/0.38) end
+    if not g.release and catch>=0 then
+        local hit=0.48+0.52*clamp(-along/1700+dist/6400)
+        g.load=blend(g.load,math.max(bite*hit,g.force or 0),dt,21)
+        -- The hand takes a stroke per length of line, slowing down with it.
+        local rate=swing and math.max(1200*g.reel,along) or math.max(0,along)
+        g.stroke=g.stroke+dt*math.min(2.7,rate/880)
+    end
+    local fallback=add(add(add(eye,aim,48),right,-21),v(0,0,-15))
+    local hand
+    if g.release and handedOff(s,g) then
+        -- A dash, kick or vault took the arm mid-release: the line follows that hand.
+        hand=A.hand(g.player) or fallback
+    else
+        hand=A.pose(g.player,phase,u,dt,{dir=delta,enemy=g.enemy,swing=swing,reel=g.reel,
+            tension=g.load,bank=g.bank,side=g.side,stroke=g.stroke}) or fallback
+    end
+    if g.release then
+        if g.from and u<0.7 then
+            local f=u/0.7
+            local tip=add(g.from,add(hand,g.from,-1),f*f*(3-2*f))
+            local bow=math.min(1,W.len(add(tip,hand,-1))/350)*math.sin(math.pi*f)
+            tip=add(tip,right,-bow*38)
+            cable(p,g,hand,tip,bow*65,right,-f*8,bow*52,1-f)
+        elseif #g.parts>0 then clear(g) end
+        return
+    end
+    if age>=WIND and not g.thrown then
+        g.thrown=true
+        if s.time>=(s.castAudio or 0) then
+            W.fx(p,"skim",1.08,0.17)
+            s.castAudio=s.time+0.42
+        end
+    end
+    local seated=add(hand,aim,19)
+    if age<CAST then
+        g.tip=seated
+        cable(p,g,hand,seated,1,right,0,0,0)
+        return
+    end
+    g.origin=g.origin or seated
+    local f=clamp((age-CAST)/g.flight)
+    local arc=4*f*(1-f)*math.min(1,dist/1100)
+    g.tip=add(g.origin,add(g.anchor,g.origin,-1),f*(1.3-0.3*f))
+    g.tip=add(g.tip,right,-32*arc)
+    g.tip.Z=g.tip.Z+42*arc
+    local slack=swing and g.rope and math.max(0,g.rope-dist) or 0
+    local sag=math.min(135,math.sqrt(slack*dist*0.36))
+    local snap=catch<0 and f or math.exp(-catch*26)
+    local bow=math.min(1,dist/900)
+    local sweep=bow*(48*snap+14*g.bank*(1-g.load)+sag*0.32)
+    cable(p,g,hand,g.tip,sag+bow*(72*snap+6*(1-g.load)),right,
+        catch<0 and f*5 or 5+catch*32,sweep,clamp(f*1.6))
+    if catch<0 then return end
+    if not g.latched then
+        g.latched=true
+        local biteStrength=0.52+0.48*clamp((dist-along)/3200)
+        s.lag=add(s.lag or v(0,0,0),v(-3.2*side,3.8,-1.7-2*axis.Z),biteStrength)
+        s.tug={start=s.time,side=side,strength=biteStrength}
+        if s.time>=(s.catchAudio or 0) then
+            W.fx(p,"land",0.86,0.16)
+            s.catchAudio=s.time+0.45
+        end
+        if g.enemy then
+            local actor=g.enemy.actor
+            local rate=actor.CustomTimeDilation
+            if actor["Play Stagger"] then actor["Play Stagger"](actor,0) end
+            actor.CustomTimeDilation=0.28
+            g.resumeAt=s.time+0.29
+            g.resume=function() if W.valid(actor) then actor.CustomTimeDilation=rate end end
+        end
+    end
+    if g.enemy then
+        if G.contact(g.previous,delta) then
+            local actor=g.enemy.actor
+            G.release(p,s)
+            local head=add(pos,v(0,0,p.CapsuleComponent:GetScaledCapsuleHalfHeight()-5))
+            if W.hit(p,head,add(head,v(0,0,220)),actor) then return end
+            G.updateVault(p,s,true)
+            p.CapsuleComponent:IgnoreActorWhenMoving(actor,true)
+            s.vault={actor=actor,untilTime=s.time+0.34}
+            local d=W.unit(v(aim.X,aim.Y,0))
+            local exit=W.unit(add(d,wish,1.35))
+            p.CharacterMovement:SetMovementMode(3,0)
+            local speed=math.max(1050,math.min(1950,M.hlen(vel)))
+            p.CharacterMovement.Velocity=v(exit.X*speed,exit.Y*speed,865)
+            return
+        end
+        g.previous=delta
+    end
+    -- Reel over a lip on a ballistic arc. Leave the line early
+    -- enough to clear the underside, retaining air steering and collision.
+    if g.rim and g.reel>0.68 and not ground and M.hlen(add(g.rim,pos,-1))<1850 then
+        local rise=g.rim.Z-pos.Z
+        local dir=W.unit(v(delta.X,delta.Y,0))
+        local roof=W.hit(p,pos,add(pos,v(0,0,rise+680)))
+        if rise>0 and rise<2650 and M.dot(dir,wish)>0.25 and
+            not roof then
+            local up=math.sqrt(2*1225*(rise+630))
+            local speed=math.min(1150,M.hlen(add(g.rim,pos,-1))*1020/up)
+            G.release(p,s)
+            p.CharacterMovement.Velocity=v(dir.X*speed,dir.Y*speed,up)
+            return
+        end
+    end
+    -- Integrate only time under tension. A short hard bite gives way to steady reel.
+    local load=catch-0.014
+    if load<=0 then return end
+    local step=math.min(dt,load)
+    local force=M.tension(load)-M.tension(load-step)
+    local nextV
+    local reach=math.min(dist,M.cfg.PULL_RANGE-1)
+    local hauled=M.pull(vel,M.scale(axis,reach),wish,force,not g.enemy)
+    if g.enemy then
+        nextV=hauled
+    else
+        if not g.rope then
+            g.rope=dist
+            if ground then vel.Z=math.max(vel.Z,520*(1-g.reel)) end
+        end
+        -- Take up slack only under motor power. Never reset rope length on
+        -- a change of heading. The pendulum retains the transverse velocity.
+        local motor=g.reel*g.reel*(3-2*g.reel)
+        local slack=math.max(0,g.rope-dist)
+        local reel=math.min((1350+slack*8)*motor,math.max(0,g.rope-180)/step)
+        g.rope=g.rope-reel*step
+        local arc,tension=M.pendulum(vel,delta,wish,step,g.rope,reel)
+        nextV=add(arc,add(hauled,arc,-1),motor)
+        g.force=tension*(1-motor)
+    end
+    local accel=W.len(add(nextV,vel,-1))/math.max(0.001,step)
+    g.force=clamp((g.enemy and 0 or g.force)+g.reel*(0.23+accel/12500+math.max(0,along)/6300))
+    -- Keep a climbing chest line clear of stair lips without changing surface pulls.
+    if g.enemy and delta.Z>0 then
+        nextV.Z=math.max(nextV.Z,math.min(660,delta.Z*3,2200*delta.Z/dist+205))
+    end
+    if ground then
+        p.CharacterMovement:SetMovementMode(3,0)
+        nextV.Z=math.max(nextV.Z,165)
+    end
+    p.CharacterMovement.Velocity=nextV
+end
+return G

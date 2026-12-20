@@ -1,0 +1,210 @@
+-- Temporary loadout for the isolated challenge pawn. The native magazine
+-- and reload animation remain authoritative for both conventional weapons.
+local W=require("world")
+local M=require("motion")
+local v,add=W.v,W.add
+local A={}
+local mag=" Current Amount of Bullets in Magazine"
+local reserve=" Current Total Ammo Count"
+local delay="Is Sniper in Recoil Delay?"
+local maxCharge=1.15
+local function refill(t)
+    t["Pistol"..reserve]=120
+    t["Shotgun"..reserve]=60
+    t["Sniper"..reserve]=40
+end
+
+function A.start(p,s)
+    local t=p.BP_PlayerTools
+    -- The session guard restores the campaign's modifier on exit. Infinite
+    -- ammo in the base game can skip magazine depletion altogether.
+    local gi=FindFirstOf("BP_GameInstance_C")
+    if W.valid(gi) then gi["Is Infinite Ammo On?"]=false end
+    local gun={tools=t,shells=2,beam={},cooldown=0}
+    s.gun=gun
+    t["Pistol Magazine Size"]=6
+    t["Shotgun Magazine Size"]=2
+    t["Pistol"..mag]=6
+    t["Shotgun"..mag]=2
+    t["Sniper"..mag]=t["Sniper Magazine Size"]
+    refill(t)
+    -- Native pistol still consumes a round and plays the trigger animation.
+    -- Only the single ray below owns its damage. Suppress stock sniper hits too.
+    t["Pistol Range"]=1
+    t["Pistol Damage Amount"]=0
+    t["Pistol HipFire Bullets Angle"]=0
+    t["Sniper Range"]=1
+    t["Sniper Damage Amount"]=0
+    -- Keep native shell consumption, firing animation and movement kick.
+    -- The horizontal fan below owns all pellet hits.
+    t["Shotgun Range"]=1
+    t["Shotgun Number of Pellets in Shot"]=1
+    t["Shotgun Damage Amount"]=0
+    t["Update Ammo Counter"](t)
+    gun.rounds=6
+end
+local function cancel(g)
+    if W.valid(g.hum) then g.hum:Stop() end
+    g.hum,g.start=nil,nil
+end
+function A.stop(s)
+    local g=s.gun
+    if not g then return end
+    cancel(g)
+    W.destroy(g.beam.rope)
+    if W.valid(g.tools) then
+        g.tools[delay]=false
+    end
+end
+
+local function sight(p)
+    local cam=p.Controller.PlayerCameraManager
+    local r=cam:GetCameraRotation()
+    local pitch,yaw=math.rad(r.Pitch),math.rad(r.Yaw)
+    return W.copy(cam:GetCameraLocation()),
+        v(math.cos(pitch)*math.cos(yaw),math.cos(pitch)*math.sin(yaw),math.sin(pitch)),yaw,pitch
+end
+
+-- One ray per horizontal slice. Stagger the heights to avoid gaps between
+-- rows, with small per-shot variation that cannot bunch all pellets together.
+local function fan(p,resolve)
+    local eye,forward,yaw,pitch=sight(p)
+    local right=v(-math.sin(yaw),math.cos(yaw),0)
+    local up=v(-math.sin(pitch)*math.cos(yaw),-math.sin(pitch)*math.sin(yaw),math.cos(pitch))
+    local width,height=math.tan(math.rad(13)),math.tan(math.rad(3))
+    local hits={}
+    for i=0,17 do
+        local x=(i-8.5+0.55*(math.random()-0.5))/9
+        local z=((i*7)%18-8.5+0.7*(math.random()-0.5))/9
+        local dir=W.unit(add(add(forward,right,width*x),up,height*z))
+        local point,_,actor=W.hit(p,eye,add(eye,dir,1650))
+        local e=actor and resolve(actor)
+        if e then
+            local hit=hits[e] or {point=point,damage=0}
+            hit.damage=hit.damage+11
+            hits[e]=hit
+        end
+    end
+    -- Resolve the whole shell before a death can open a path behind a target.
+    for e,hit in pairs(hits) do
+        local a=e.actor
+        if W.valid(a) and not a["Is Dead?"] then
+            a["Take Damage"](a,hit.damage,hit.point,eye,3,a.Mesh,false,false,false)
+        end
+    end
+end
+
+local function headshot(a,origin,dir)
+    local mesh=a.Mesh
+    local head=mesh:GetSocketLocation(FName("Head"))
+    local d=add(head,origin,-1)
+    local along=M.dot(d,dir)
+    return along>0 and W.len(add(d,dir,-along))<=19
+end
+
+local function shoot(p,s,resolve,charge)
+    local eye,dir=sight(p)
+    local coil=charge~=nil
+    local range=coil and 2400+13600*charge or 9500
+    local limit=coil and 1+math.floor(5*charge) or 1
+    local finish=add(eye,dir,range)
+    local ignore={p}
+    local seen={}
+    -- Trace again from the eye, ignoring only actors actually pierced.
+    -- Cover between two enemies is still tested on every pass.
+    for n=1,limit do
+        local point,_,actor=W.hit(p,eye,finish,nil,ignore)
+        if not point then break end
+        local e=resolve(actor)
+        if not e or seen[e] then finish=point break end
+        seen[e]=true
+        ignore[#ignore+1]=actor
+        local amount
+        if coil then
+            amount=(55+215*charge)*(0.91^(n-1))
+        else
+            local heavy=s.arena and s.arena.pack and not e.hound
+            local base=heavy and 100 or math.max(1,e.startHealth or 100)
+            amount=math.ceil(base*0.5)*(headshot(actor,eye,dir) and 2 or 1)
+        end
+        actor["Take Damage"](actor,amount,point,eye,0,actor.Mesh,false,false,false)
+        if n==limit then finish=point end
+    end
+    if not coil then
+        W.fx(p,"cylinder",0.86,0.44)
+        return
+    end
+    local g=s.gun
+    local muzzle=add(add(eye,dir,55),v(0,0,-12))
+    W.line(p,g.beam,muzzle,finish,1.8+3*charge,"white")
+    g.fade=s.time+0.09+0.055*charge
+    W.fx(p,"coil",1.14-0.31*charge,0.58)
+    W.fx(p,"ring",1.36-0.42*charge,0.17+0.26*charge)
+end
+
+function A.tick(p,s,player,fire,blocked,resolve)
+    local g,t=s.gun,p.BP_PlayerTools
+    local now=s.time
+    if g.fade and now>=g.fade then
+        W.destroy(g.beam.rope)
+        g.beam.rope,g.fade=nil,nil
+    end
+    local weapon=t["Current Equipped Weapon"]
+    local rounds=t["Pistol"..mag]
+    local ready=not blocked and not t["Is Reloading?"] and not t["Is Weapon Stowed?"]
+        and t["Current Player Health"]>0 and player.time>=(player.flow and player.flow.meleeAt or 0)
+    -- The spent round is the event. Recoil and magazine writes can land
+    -- on separate frames, and auto-reload may already own the final shot.
+    if weapon==0 and rounds<g.rounds and not blocked and t["Current Player Health"]>0 then
+        shoot(p,s,resolve)
+    end
+    local shells=t["Shotgun"..mag]
+    if weapon==1 and shells<g.shells and not blocked and t["Current Player Health"]>0 then
+        fan(p,resolve)
+    end
+    g.shells=shells
+    g.rounds=rounds
+    if t["Pistol"..reserve]<110 or t["Shotgun"..reserve]<54 then
+        refill(t)
+        t["Update Ammo Counter"](t)
+    end
+    -- Gate the stock instant shot while this slot is selected. Read the
+    -- physical trigger independently so the release owns the discharge.
+    if weapon==2 then
+        t[delay]=true
+        if t["Sniper"..mag]~=t["Sniper Magazine Size"] then
+            t["Sniper"..mag]=t["Sniper Magazine Size"]
+            t["Update Ammo Counter"](t)
+        end
+    elseif g.weapon==2 then t[delay]=false end
+    player.coilCharge=0
+    if weapon~=2 or not ready or player.prev.melee then
+        cancel(g)
+    elseif fire and not g.held and now>=g.cooldown then
+        g.start=now
+        g.stage=0
+        g.hum=W.charge(p)
+    end
+    if g.start then
+        local q=math.min(1,(now-g.start)/maxCharge)
+        player.coilCharge=q
+        if W.valid(g.hum) then
+            g.hum:SetPitchMultiplier(0.65+1.32*q)
+            g.hum:SetVolumeMultiplier(0.06+0.12*q)
+        end
+        local stage=1+math.floor(q*5)
+        if stage>g.stage then
+            g.stage=stage
+            W.sound(p,0.74+0.21*stage,false)
+        end
+        if not fire then
+            cancel(g)
+            g.cooldown=now+0.54
+            player.coilCharge,player.coilShot=0,q
+            shoot(p,s,resolve,q)
+            t["Play Fire Weapon Animation"](t)
+        end
+    end
+    g.held,g.weapon=fire,weapon
+end
+return A

@@ -1287,6 +1287,118 @@ do
         check("m8 total Colossus actors & moving roots stay strictly within budget (<=450 / <=28)",
             cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
             string.format("actors=%d movers=%d",cm.spawnedActors,cm.lastMovingRoots))
+
+        -- ---- M9 Colossus Boss & Combat Escalation (Megapolish) checks ----
+        ;(function()
+        local Atm=require("colossus_atmosphere")
+        local Warden=require("colossus_warden")
+        local Dismantle=require("colossus_dismantle")
+        F.reset(p,colStage,false)
+        check("m9 atmosphere starts in hunt phase with 6 volatile deck ordnance canisters",
+            cm.atmosphere~=nil and Atm.targetPhase(cm)=="hunt" and #(cm.hazards.ordnance or {})==6,
+            #(cm.hazards.ordnance or {}))
+
+        -- 1. Mutator cycling & tempest / lowgrav / glass / titan parameters
+        check("m9 mutator cycles to tempest and escalates atmosphere to squall",
+            cm:cycleMutator(m5Player)=="tempest" and Atm.targetPhase(cm)=="squall"
+            and (cm.atmosphere.lightningCount or 0)>=1,cm.mutator)
+        check("m9 mutator cycles to lowgrav (0.62x gravity)",
+            cm:cycleMutator(m5Player)=="lowgrav" and math.abs((cm.gravityScale or 1)-0.62)<0.01,cm.gravityScale)
+        check("m9 mutator cycles to glass (2.0x dmg dealt & taken)",
+            cm:cycleMutator(m5Player)=="glass" and cm.damageDealtMult==2.0 and cm.damageTakenMult==2.0)
+        -- Mock BP_MechaBoss class for offline Warden combat proof
+        local fakeBossClass={IsValid=function() return true end,name="BP_MechaBoss_C"}
+        Warden.setClassForTest(fakeBossClass)
+        local testWorld=p:GetWorld()
+        local origSpawnActor=testWorld.SpawnActor
+        m5Player.GetWorld=function() return testWorld end
+        local bossActor=nil
+        testWorld.SpawnActor=function(self,cls,pos,rot)
+            if cls==fakeBossClass then
+                local b={
+                    _addr=990001,
+                    _pos=W.copy(pos),
+                    ["Total Health"]=900,
+                    ["Starting Health"]=900,
+                    ["Is Dead?"]=false,
+                    ["Has Left Missile Launcher been Destroyed?"]=false,
+                    Mesh={IsValid=function() return true end},
+                    CapsuleComponent={GetScaledCapsuleHalfHeight=function() return 180 end},
+                    IsValid=function(s) return not s._destroyed end,
+                    GetAddress=function(s) return s._addr end,
+                    K2_GetActorLocation=function(s) return s._pos end,
+                    K2_SetActorLocation=function(s,np) s._pos=W.copy(np) end,
+                    K2_DestroyActor=function(s) s._destroyed=true end,
+                    ["Take Damage"]=function(s,amt)
+                        s["Total Health"]=math.max(0,(s["Total Health"] or 0)-amt)
+                        if s["Total Health"]<=450 then s["Has Left Missile Launcher been Destroyed?"]=true end
+                    end,
+                    ["Become Staggered"]=function(s) s._staggered=(s._staggered or 0)+1 end,
+                    ["Kill Character"]=function(s) s["Is Dead?"]=true end,
+                    ["Turn Off Core"]=function(s) s._coreOff=true end,
+                    ["Orient Rotation to Player"]=function(s) s._oriented=true end,
+                    ["Start using Machine Gun"]=function(s) s._mg=(s._mg or 0)+1 end,
+                }
+                bossActor=b
+                return b
+            end
+            return origSpawnActor(self,cls,pos,rot)
+        end
+        check("m9 titan mutator immediately deploys the Iron Warden",
+            cm:cycleMutator(m5Player)=="titan" and cm.warden.spawned and cm.warden.alive and bossActor~=nil)
+        check("m9 HUD displays active mutator badge, Iron Warden HP & tactical callout banner",
+            (function()
+                local h=HUD.format(mockState)
+                return h:find("STD+TITAN",1,true)~=nil and h:find("WARDEN 100%",1,true)~=nil and h:find("MUTATOR: TITAN",1,true)~=nil
+            end)(),HUD.format(mockState))
+        -- 2. Warden hit routing, part break, stagger & Overdrive Surge defeat reward
+        check("m9 Colossus:isTarget recognizes live Iron Warden",cm:isTarget(bossActor))
+        local crownBefore=cm.dismantle.crownCore.hp
+        m5Player.BP_PlayerTools["Current Player Health"]=45
+        cm:hit(m5Player,bossActor,400,"coil",bossActor._pos,yardPos,0.9,bossActor.Mesh)
+        check("m9 charged coil hit damages, staggers, and breaks Warden armor part",
+            cm.warden.hp<cm.warden.maxHp and (bossActor._staggered or 0)>=1 and cm.warden.partsBroken>=1,
+            string.format("hp=%d parts=%d",cm.warden.hp,cm.warden.partsBroken))
+        cm:hit(m5Player,bossActor,900,"coil",bossActor._pos,yardPos,0.9,bossActor.Mesh)
+        check("m9 felling Iron Warden triggers Overdrive Surge (full heal, -25% Crown HP, split & stat)",
+            cm.warden.defeated and not cm.warden.alive
+            and m5Player.BP_PlayerTools["Current Player Health"]==100
+            and cm.dismantle.crownCore.hp<crownBefore
+            and cm.stats.wardenDefeated==true and cm.dismantle.splits.warden~=nil)
+        testWorld.SpawnActor=origSpawnActor
+        m5Player.GetWorld=nil
+        Warden.setClassForTest(nil)
+
+        -- 3. Interactive volatile deck ordnance (shoot & grapple-yank detonation + adjacent plate crack)
+        cm:cycleMutator(m5Player) -- back to none
+        F.reset(p,colStage,false)
+        local ord1=cm.hazards.ordnance[1]
+        local ord2=cm.hazards.ordnance[2]
+        local pl1=cm.hazards.plates[1]
+        check("m9 reset restores ordnance canisters & clears Warden state",
+            not ord1.detonated and not cm.warden.spawned and not cm.warden.defeated and cm.mutator=="none")
+        cm:hit(m5Player,ord1.actor,50,"revolver",cm:getDeckPoint(ord1.off),yardPos)
+        check("m9 shooting yard fuel canister detonates it and cracks adjacent hull plate",
+            ord1.detonated and pl1.cracked and (cm.stats.ordnanceDetonated or 0)>=1)
+        local pullOrd=Dismantle.pullCallback(cm,ord2.info)
+        check("m9 grapple-yanking volatile canister detonates it rapidly and opens adjacent cover",
+            pullOrd~=nil and pullOrd(m5Player,0.3,1,1)==true and ord2.detonated and cm.dismantle.byId.tracking.coverOpen)
+
+        -- 4. Kinetic Grapple-Slam & Music Toggle
+        F.reset(p,colStage,false)
+        local slamPos=cm:getDeckPoint(cm.hazards.ordnance[1].off)
+        local slamHits=cm:onSlam(m5Player,slamPos,950,110)
+        check("m9 Kinetic Grapple-Slam triggers radial impacts, detonates ordnance & updates stats",
+            slamHits>=1 and (cm.stats.slams or 0)==1 and cm.hazards.ordnance[1].detonated,slamHits)
+        check("m9 boss music toggles cleanly on/off",cm:toggleMusic()==false and cm:toggleMusic()==true)
+        local repM9=Collapse.printReport(cm)
+        check("m9 RUN REPORT logs mutator, ordnance, slams, kicks & warden status",
+            repM9:find("mut=none",1,true)~=nil and repM9:find("ord=1",1,true)~=nil
+            and repM9:find("slams=1",1,true)~=nil and repM9:find("warden=0",1,true)~=nil,repM9)
+        check("m9 total Colossus actors & moving roots stay strictly within budget (<=450 / <=28)",
+            cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
+            string.format("actors=%d movers=%d",cm.spawnedActors,cm.lastMovingRoots))
+        end)()
     end
 
     F.clear(colStage)

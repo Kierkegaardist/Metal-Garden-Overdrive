@@ -1,6 +1,6 @@
 ﻿# Metal Garden Overdrive
 
-**[Download Metal Garden Overdrive v0.4.0 (Colossus Endgame Depth & Overdrive Records)](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.4.0/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Release notes](RELEASE_NOTES.md) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
+**[Download Metal Garden Overdrive v0.5.0 (Colossus Boss & Combat Escalation)](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.5.0/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Release notes](RELEASE_NOTES.md) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
 
 Turn a sprint into a slide, hook the beam above you, then let go at the bottom of the swing to launch across the gap. Overdrive adds four standalone challenge modes to the main menu of [Metal Garden](https://store.steampowered.com/app/3539440/) — from **The Stack** parkour course up to **The Colossus**, a walking brutalist-cathedral mechanical super-giant striding across the Breakwater bay. Start with **The Stack** to learn the grapple.
 
@@ -9,7 +9,7 @@ Turn a sprint into a slide, hook the beam above you, then let go at the bottom o
 | **The Stack** | A vertical parkour course with checkpoints, low gates, wall runs, combat encounters, and persistent S/A/B/C personal bests. |
 | **The Pit** | A compact arena. Chain kills, spend your dash to get clear, and chase 5-wave clear medals. |
 | **The Breakwater** | Fight packs along the chapter two coast with water-breach grappling, sliding breakthroughs, and 5-wave clear records. |
-| **The Colossus** | A walking brutalist-cathedral super-giant (12 custom UE5 hero meshes) striding across Breakwater bay. Board via leg-crippling kneels or the swinging bell pendulum, breach interior boiler shortcuts, dismantle 4 fortress systems in any order, detonate the Crown Citadel, escape **The Great Collapse**, and explore the smoking **Living Wreckage** afterward. |
+| **The Colossus** | A walking brutalist-cathedral super-giant (12 custom UE5 hero meshes) striding across Breakwater bay through an escalating coastal lightning storm. Board via leg-crippling kneels or the swinging bell pendulum, breach interior boiler shortcuts, trigger volatile deck ordnance, fight the **Iron Warden (`BP_MechaBoss`)**, unleash Kinetic Grapple-Slams and Reel-Kicks, dismantle 4 fortress systems in any order, detonate the Crown Citadel, escape **The Great Collapse**, and explore the smoking **Living Wreckage** afterward. |
 
 *(The legacy 80 m `Overdrive The Dredger` prototype is hidden by default to keep the menu clean; launch Metal Garden with `MG_LEGACY_DREDGER=1` in the environment if you want it back on the main menu.)*
 
@@ -40,6 +40,9 @@ The workshop adds a moving platform beside the existing course. You can switch b
 | Melee | Mouse 5 |
 | Grapple (works from land, air, or swimming) | Hold middle mouse, release to let go |
 | Toggle compact Overdrive HUD | H |
+| Cycle Colossus mutator (`none` / `tempest` / `lowgrav` / `glass` / `titan`) | M |
+| Toggle Colossus boss music (`Lesser_Titanomachy`) | N |
+| Kinetic Grapple-Slam (dive shockwave) | Slide + Melee airborne (or Slide while falling fast) |
 | Reset to checkpoint / cycle Colossus variant (`standard` / `fortified` / `overclocked`) | F8 / Shift + F8 |
 | Toggle Colossus kneel (practice / photo mode) | K |
 | Return to the main menu | F7 |

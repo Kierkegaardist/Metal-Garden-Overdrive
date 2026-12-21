@@ -9,7 +9,7 @@ local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local H={}
 
-H.ACTOR_BUDGET=32
+H.ACTOR_BUDGET=38
 H.MOVER_BUDGET=4
 
 local WARM_SEARCH={R=1.0,G=0.84,B=0.52,A=1}
@@ -37,8 +37,9 @@ end
 local function hurtPlayer(p,m,pos,source,amount,impulse,kind)
     local tools=p and p.BP_PlayerTools
     if not tools or (tools["Current Player Health"] or 0)<=0 then return false end
-    tools["Current Player Health"]=math.max(0,tools["Current Player Health"]-amount)
-    if m and m.stats then m.stats.damageTaken=(m.stats.damageTaken or 0)+amount end
+    local scaled=amount*((m and m.damageTakenMult) or 1.0)
+    tools["Current Player Health"]=math.max(0,tools["Current Player Health"]-scaled)
+    if m and m.stats then m.stats.damageTaken=(m.stats.damageTaken or 0)+scaled end
     if tools["Play Damage Visual Effects"] then
         pcall(tools["Play Damage Visual Effects"],tools,pos,source,kind or 1)
     end
@@ -99,6 +100,62 @@ function H.crackPlate(p,m,plate,source,wp)
     return true
 end
 
+-- Detonate a hull-attached volatile furnace fuel canister (shoot or grapple-yank):
+-- wipes defenders, cracks nearby hull plates, blows open covers/pins, splashes Warden, and chains!
+function H.detonateOrdnance(p,m,ord,source,wp)
+    if not ord or ord.detonated then return false end
+    ord.detonated=true
+    if ord.info then
+        ord.info.hp=0
+        ord.info.revision=(ord.info.revision or 0)+1
+    end
+    hide(ord.actor,true)
+    enableCol(ord.actor,false)
+    local pos=wp or m:getDeckPoint(ord.off)
+    local radius=1450
+    W.vfx(p,"megaBoom",pos,2.2)
+    W.vfx(p,"mechBoom",pos,1.8)
+    W.vfx(p,"sparks",pos,2.0)
+    W.fxAt(p,"explosion",pos,0.88,0.94,"ord_boom_"..ord.id)
+    local hits=H.strikeDefenders(p,m,pos,radius,750,340,1450,"ordnance")
+    if m.stats then
+        m.stats.ordnanceDetonated=(m.stats.ordnanceDetonated or 0)+1
+        m.stats.ordnanceHits=(m.stats.ordnanceHits or 0)+hits
+    end
+    -- Crack adjacent hull armor plates.
+    for _,pl in ipairs((m.hazards and m.hazards.plates) or {}) do
+        if not pl.cracked and len(add(m:getDeckPoint(pl.off),pos,-1))<=radius then
+            H.crackPlate(p,m,pl,"ordnance",pos)
+        end
+    end
+    -- Blow open adjacent fortress system covers/pins and splash core damage.
+    local dm=m.dismantle
+    if dm then
+        local Dismantle=require("colossus_dismantle")
+        for _,sys in ipairs(dm.systems or {}) do
+            if not sys.destroyed and len(add(m:getDeckPoint(sys.off),pos,-1))<=radius then
+                if not sys.coverOpen then Dismantle.openCover(p,m,sys,"ordnance") end
+                if sys.coreInfo and sys.coreInfo.hp>0 then
+                    Dismantle.hit(p,m,sys.coreInfo,95*((m.damageDealtMult) or 1.0),"ordnance",pos,0)
+                end
+            end
+        end
+    end
+    -- Splash Iron Warden if within blast radius.
+    if m.warden and m.warden.alive then
+        local Warden=require("colossus_warden")
+        Warden.splash(p,m,pos,radius,220,"ordnance")
+    end
+    -- Chain-detonate any neighboring canisters within radius.
+    for _,other in ipairs((m.hazards and m.hazards.ordnance) or {}) do
+        if not other.detonated and len(add(m:getDeckPoint(other.off),pos,-1))<=radius then
+            H.detonateOrdnance(p,m,other,"chain")
+        end
+    end
+    print("[Colossus] volatile deck ordnance detonated: ",ord.id," via ",source or "weapon"," hits=",hits,"\n")
+    return true
+end
+
 -- Trigger a suspended Zone 3 crane cargo drop onto the deck below (crushes defenders + cracks plating).
 function H.dropCargo(p,m,cargo,source)
     if not cargo or cargo.dropped then return false end
@@ -149,6 +206,7 @@ function H.build(m,p,keep,fixed)
         purges={},
         cargos={},
         plates={},
+        ordnance={},
         flaks={},
         smokestacks={v(-872,-1302,8150),v(-872,1302,7600)},
         ribs={v(4000,-3200,-900),v(4000,3200,-900),v(0,-3200,-900),v(0,3200,-900)},
@@ -243,6 +301,24 @@ function H.build(m,p,keep,fixed)
             beam={},target=L.localToWorld(at(3800,400,400),hp,hr),
             los=false,spotted=false,checkAt=0,flakAt=6.0+(s==1 and 0 or 3.0),
         }
+
+        -- 5. M9 Interactive Volatile Furnace Fuel Canisters (3 per side = 6 total, 0 extra movers).
+        local ordSpecs={
+            {id="ord_yard"..tag,  off=at(3550, 950,455)},
+            {id="ord_ruins"..tag, off=at(5200,-1350,905)},
+            {id="ord_quay"..tag,  off=at(2200,-2450,455)},
+        }
+        for _,ospec in ipairs(ordSpecs) do
+            local can=countActor(fixed(ospec.off,v(130,130,210),"oxide",ospec.id,nil,true))
+            local oInfo=m.tracked[can:GetAddress()]
+            oInfo.hp=30
+            oInfo.maxHp=30
+            oInfo.kind="ordnance"
+            oInfo.rippable=true
+            local ord={id=ospec.id,side=s,off=ospec.off,actor=can,info=oInfo,detonated=false}
+            oInfo.obj=ord
+            hz.ordnance[#hz.ordnance+1]=ord
+        end
     end
 end
 
@@ -325,12 +401,24 @@ function H.reset(m)
         enableCol(pl.actor,true)
         hide(pl.vent,true)
     end
+    for _,ord in ipairs(hz.ordnance or {}) do
+        ord.detonated=false
+        if ord.info then ord.info.hp=ord.info.maxHp ord.info.ripProgress=0 end
+        hide(ord.actor,false)
+        enableCol(ord.actor,true)
+    end
     if m.stats then
         m.stats.friendlyKills=0
         m.stats.platesCracked=0
         m.stats.damageTaken=0
         m.stats.shockwaves=0
         m.stats.garrisonsDestroyed=0
+        m.stats.ordnanceDetonated=0
+        m.stats.ordnanceHits=0
+        m.stats.slams=0
+        m.stats.reelKicks=0
+        m.stats.overchargeShots=0
+        m.stats.wardenDefeated=false
     end
 end
 
@@ -624,10 +712,16 @@ local function tickAtmosphere(m,p,dt)
             if pg.phase=="telegraph" or pg.phase=="purge" then purging=true break end
         end
         local pulse=0.88+0.14*math.sin(m.time*(purging and 5.2 or 1.4))
+        local atmScale=1.0
+        if m.atmosphere and m.atmosphere.phase then
+            local Atm=require("colossus_atmosphere")
+            local pSpec=Atm.PHASES[m.atmosphere.phase]
+            if pSpec and pSpec.furnaceScale then atmScale=pSpec.furnaceScale end
+        end
         for _,fl in ipairs(m.furnaceLights) do
             if W.valid(fl.actor) and fl.actor.PointLightComponent then
                 local c=fl.actor.PointLightComponent
-                if c.SetIntensity then c:SetIntensity(fl.baseInt*pulse) end
+                if c.SetIntensity then c:SetIntensity(fl.baseInt*pulse*atmScale) end
                 if fl.warm and c.SetLightColor then
                     c:SetLightColor(purging and PURGE_HOT or PURGE_WARM,false)
                 end

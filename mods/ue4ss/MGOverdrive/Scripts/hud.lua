@@ -28,9 +28,11 @@ function HUD.format(s,encStatus)
         local co=m.collapse
         local cfg=(m.config and m.config.name) or "standard"
         local tag=cfgTag(cfg)
+        local mut=(m.mutator and m.mutator~="none") and ("+"..string.upper(m.mutator)) or ""
+        local banner=(m.bannerText and (m.time or 0)<(m.bannerUntil or 0)) and ("  |  "..m.bannerText) or ""
         if co and co.active then
             local frac=co.duration and co.duration>0 and math.max(0,math.min(1,(co.left or 0)/co.duration)) or 0
-            return string.format("GREAT COLLAPSE  %.1fs  |  ESCAPE TO BEACH / VIADUCT / CLIFF",co.left or 0),frac
+            return string.format("GREAT COLLAPSE  %.1fs  |  ESCAPE TO BEACH / VIADUCT / CLIFF%s",co.left or 0,banner),frac
         elseif m.stage=="escaped" then
             local rec=m.lastRecord
             local pb=rec and string.format(" [%s] PB %s",rec.medal,fmtTime(rec.bestTime)) or ""
@@ -53,9 +55,13 @@ function HUD.format(s,encStatus)
             crownFrac=math.max(0,math.min(1,(dm.crownCore.hp or 0)/math.max(1,dm.crownCore.maxHp or 360)))
             crownStr=string.format("CROWN %d%%",math.floor(crownFrac*100+0.5))
         end
+        local wStr=""
+        if m.warden and m.warden.alive and m.warden.maxHp and m.warden.maxHp>0 then
+            wStr=string.format("  |  WARDEN %d%%",math.floor(math.max(0,m.warden.hp or 0)/m.warden.maxHp*100+0.5))
+        end
         local integrity=math.max(0,math.min(1,((sysCount-broken)+crownFrac)/math.max(1,sysCount+1)))
-        local line=string.format("COLOSSUS [%s]  %s  |  SYS %d/%d [%s]  |  LEGS %d/4  |  %s",
-            tag,fmtTime(m.time),broken,sysCount,table.concat(marks," "),legs,crownStr)
+        local line=string.format("COLOSSUS [%s%s]  %s  |  SYS %d/%d [%s]  |  LEGS %d/4  |  %s%s%s",
+            tag,mut,fmtTime(m.time),broken,sysCount,table.concat(marks," "),legs,crownStr,wStr,banner)
         return line,integrity
     end
 

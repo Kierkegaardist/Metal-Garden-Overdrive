@@ -9,6 +9,8 @@ local Hazards=require("colossus_hazards")
 local Crew=require("colossus_crew")
 local Dismantle=require("colossus_dismantle")
 local Collapse=require("colossus_collapse")
+local Atmosphere=require("colossus_atmosphere")
+local Warden=require("colossus_warden")
 local Loco=require("colossus_loco")
 local v,add=W.v,W.add
 
@@ -16,6 +18,14 @@ local CONFIGS={
     {name="standard",   power=1.0,  fortified=false, overclocked=false, hpScale=1.0, strideScale=1.0,  collapseTime=55.0},
     {name="fortified",  power=1.0,  fortified=true,  overclocked=false, hpScale=1.4, strideScale=0.92, collapseTime=55.0},
     {name="overclocked",power=1.25, fortified=false, overclocked=true,  hpScale=1.0, strideScale=1.18, collapseTime=45.0},
+}
+
+local MUTATORS={
+    {name="none",    label="NONE",     dmgDealt=1.0, dmgTaken=1.0, grav=1.0,  strideMult=1.0},
+    {name="tempest", label="TEMPEST",  dmgDealt=1.0, dmgTaken=1.0, grav=1.0,  strideMult=1.05},
+    {name="lowgrav", label="LOW-GRAV", dmgDealt=1.0, dmgTaken=1.0, grav=0.62, strideMult=1.0},
+    {name="glass",   label="GLASS",    dmgDealt=2.0, dmgTaken=2.0, grav=1.0,  strideMult=1.0},
+    {name="titan",   label="TITAN",    dmgDealt=1.0, dmgTaken=1.15,grav=1.0,  strideMult=1.22},
 }
 
 local FOLDER="/Game/MGOverdrive/Colossus/"
@@ -58,6 +68,7 @@ local C={
     usesCustomPak=true,
     crew=true,
     configs=CONFIGS,
+    mutators=MUTATORS,
 }
 
 local loadedClasses={}
@@ -100,6 +111,7 @@ function C.preload(s)
         loadedMaterials[slot]=W.valid(obj) and obj or nil
     end
     W.flushPins()
+    Warden.preload()
     s.colossusAssets={ready=ready,missing=missing}
     print(string.format("[Colossus] preloaded %d/%d Blueprints (missing=%d)\n",ready,ready+missing,missing))
 end
@@ -260,18 +272,103 @@ function Colossus:baseRise(actor,playerPos)
     return 0
 end
 
+function Colossus:announce(text,duration)
+    self.bannerText=text
+    self.bannerUntil=(self.time or 0)+(duration or 3.5)
+end
+
+function Colossus:applyMutator(mut)
+    mut=mut or MUTATORS[1]
+    self.mutator=mut.name
+    self.mutatorSpec=mut
+    self.damageDealtMult=mut.dmgDealt or 1.0
+    self.damageTakenMult=mut.dmgTaken or 1.0
+    self.gravityScale=mut.grav or 1.0
+    local baseStride=(self.config and self.config.strideScale) or 1.0
+    if self.loco then
+        Loco.setSpeedScale(self.loco,baseStride*(mut.strideMult or 1.0))
+    end
+end
+
+function Colossus:cycleMutator(p)
+    self.mutatorIndex=((self.mutatorIndex or 1)%#MUTATORS)+1
+    local mut=MUTATORS[self.mutatorIndex]
+    self:applyMutator(mut)
+    if mut.name=="tempest" then
+        Atmosphere.triggerLightning(p,self)
+    elseif mut.name=="titan" and self.warden and not self.warden.spawned and not self.warden.defeated then
+        Warden.spawn(p,self)
+    end
+    self:announce("MUTATOR: "..mut.label,3.2)
+    print("[Colossus] mutator -> ",mut.name,"\n")
+    return mut.name
+end
+
+function Colossus:toggleMusic()
+    local on=Atmosphere.toggleMusic(self)
+    self:announce(on and "BOSS MUSIC: ON" or "BOSS MUSIC: MUTED",2.5)
+    return on
+end
+
+-- M9 Kinetic Grapple-Slam: radial deck impact shattering pins/plates/locks, detonating ordnance,
+-- launching defenders off the Colossus, and staggering the Iron Warden.
+function Colossus:onSlam(p,pos,radius,damage)
+    radius=radius or 950
+    damage=damage or 110
+    if self.stats then self.stats.slams=(self.stats.slams or 0)+1 end
+    local hits=Hazards.strikeDefenders(p,self,pos,radius,480,damage*1.4,1350,"slam")
+    -- Detonate any volatile ordnance within slam radius.
+    for _,ord in ipairs((self.hazards and self.hazards.ordnance) or {}) do
+        if not ord.detonated and W.len(add(self:getDeckPoint(ord.off),pos,-1))<=radius then
+            Hazards.detonateOrdnance(p,self,ord,"slam",pos)
+            hits=hits+1
+        end
+    end
+    -- Crack hull plates within slam radius.
+    for _,pl in ipairs((self.hazards and self.hazards.plates) or {}) do
+        if not pl.cracked and W.len(add(self:getDeckPoint(pl.off),pos,-1))<=radius then
+            Hazards.crackPlate(p,self,pl,"slam",pos)
+            hits=hits+1
+        end
+    end
+    -- Shatter leg caps, retaining pins, and open armor covers within slam radius.
+    for _,info in pairs(self.tracked) do
+        if info.hp and info.hp>0 and W.valid(info.actor) and info.actor.K2_GetActorLocation then
+            local ip=W.copy(info.actor:K2_GetActorLocation())
+            if W.len(add(ip,pos,-1))<=radius then
+                if not info.kind or info.kind=="sys_pin" or info.kind=="sys_cover" or info.kind=="cargo_pin" then
+                    self:hit(p,info.actor,damage,"slam",ip,pos,0)
+                    hits=hits+1
+                end
+            end
+        end
+    end
+    if Warden.splash(p,self,pos,radius,damage*1.5,"slam") then
+        hits=hits+1
+    end
+    if hits>0 then
+        self:announce(string.format("KINETIC SLAM x%d!",hits),2.4)
+    end
+    print(string.format("[Colossus] KINETIC SLAM hits=%d\n",hits))
+    return hits
+end
+
 -- Each leg has two independent sacrificial caps. Both must fail on the same
 -- strut to open a boarding window. One window per leg until course reset.
 function Colossus:isTarget(actor)
     if not W.valid(actor) then return false end
+    if Warden.isActor(self,actor) then return true end
     local id=actor:GetAddress()
     if self.shields and self.shields[id] then return true end
     local part=self.tracked[id]
     return part and part.hp~=nil and part.hp>0 or false
 end
 
-function Colossus:hit(p,actor,damage,weapon,point,eye,charge)
+function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
     if not W.valid(actor) then return false end
+    if Warden.isActor(self,actor) then
+        return Warden.hit(p,self,actor,damage,weapon,point,eye,charge,component)
+    end
     local id=actor:GetAddress()
     if self.shields and self.shields[id] then
         return Crew.hitShield(p,self,actor,damage,weapon,point,eye,charge)
@@ -291,6 +388,11 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge)
         W.vfx(p,"sparks",wp,0.95)
         W.fxAt(p,"ring",wp,1.1,0.55,"plate_hit")
         if part.hp==0 then Hazards.crackPlate(p,self,part.obj,weapon,wp) end
+        return weapon=="coil" and (charge or 0)>=0.45
+    elseif part.kind=="ordnance" then
+        part.hp=math.max(0,part.hp-damage)
+        local wp=point or actor:K2_GetActorLocation()
+        if part.hp==0 then Hazards.detonateOrdnance(p,self,part.obj,weapon,wp) end
         return weapon=="coil" and (charge or 0)>=0.45
     elseif part.kind=="boiler_grate" then
         return Boilers.hitGrate(p,self,part,damage,weapon,point,charge)
@@ -321,6 +423,7 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge)
             W.fxAt(p,"bell",worldAt(self.loco.bellHinge),0.70,0.88,"col_bell_kneel")
             W.fxAt(p,"stoneShake",worldAt(self.loco.hullPos),0.72,0.86,"col_kneel_stone")
             W.fxAt(p,"machineFar",worldAt(self.loco.hullPos),0.76,0.78,"col_kneel_mech")
+            self:announce("LEG CRIPPLED — KNEELING 20s",3.6)
         end
     end
     return weapon=="coil" and (charge or 0)>=0.45
@@ -400,8 +503,12 @@ function Colossus:reset(cycleConfig)
     Crew.resetGarrisons(self)
     Dismantle.reset(self)
     Collapse.reset(self)
+    Atmosphere.reset(self)
+    Warden.reset(self)
     Loco.reset(self.loco,"stride")
-    Loco.setSpeedScale(self.loco,(self.config and self.config.strideScale) or 1.0)
+    self:applyMutator(self.mutatorSpec or MUTATORS[1])
+    self.bannerText=nil
+    self.bannerUntil=0
     self.generation=self.generation+1
     self.time=0
     self.prevHullZ=self.loco.hullPos.Z
@@ -415,6 +522,8 @@ function Colossus:reset(cycleConfig)
 end
 
 function Colossus:clear()
+    Atmosphere.clear(self)
+    Warden.clear(self)
     Collapse.clear(self)
     Hazards.clear(self)
     Dismantle.clear(self)
@@ -490,6 +599,8 @@ function Colossus:tick(p,pos,dt,ground,runState)
     Boilers.tick(self,p,pos,dt,runState)
     Hazards.tick(self,p,pos,dt,runState)
     Dismantle.tick(self,p,dt)
+    Atmosphere.tick(p,self,pos,dt)
+    Warden.tick(p,self,pos,dt)
     Collapse.tick(p,self,pos,ground,dt,runState)
     -- Footfall VFX & attenuated deep coastal bass impacts + bay water splash.
     for _,ev in ipairs(self.loco.events) do
@@ -529,6 +640,12 @@ function C.build(p,f)
         loco=loco,
         configIndex=1,
         config=CONFIGS[1],
+        mutatorIndex=1,
+        mutatorSpec=MUTATORS[1],
+        mutator="none",
+        damageDealtMult=1.0,
+        damageTakenMult=1.0,
+        gravityScale=1.0,
         stage="hunt",
         tracked={},
         hullChildren={},
@@ -714,6 +831,8 @@ function C.build(p,f)
     Crew.buildGarrisons(self,p,fixed)
     Dismantle.build(self,p,fixed)
     Collapse.build(self,p,keep)
+    Atmosphere.build(self)
+    Warden.build(self)
 
     self.spawnedActors=#f.actors
     self:applyTransforms(true)

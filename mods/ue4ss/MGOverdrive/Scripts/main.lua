@@ -21,6 +21,7 @@ end
 local function interrupt(p,s)
     G.release(p,s)
     s.glide=nil
+    s.slamming=nil
     if s.flow then s.flow.airStart=nil end
 end
 local function down(pc,name)
@@ -33,18 +34,21 @@ local function input(pc)
         melee=down(pc,"ThumbMouseButton2") or down(pc,"Gamepad_RightShoulder"),
         dash=down(pc,"ThumbMouseButton") or down(pc,"LeftAlt"),
         jump=down(pc,"SpaceBar"),reset=down(pc,"F8"),
-        shift=down(pc,"LeftShift"),kneel=down(pc,"K"),hud=down(pc,"H")}
+        shift=down(pc,"LeftShift"),kneel=down(pc,"K"),hud=down(pc,"H"),
+        mutator=down(pc,"M"),music=down(pc,"N")}
 end
 local function detach(p,s)
     if s.original then
         p.CharacterMovement.GroundFriction=s.original.frictionGround
         p.CharacterMovement.BrakingDecelerationWalking=s.original.brakeGround
+        if s.original.grav then p.CharacterMovement.GravityScale=s.original.grav end
     end
     if s.duck then p["Is crouch key held?"]=false p["Call Un-Crouch"](p) s.duck=nil end
     G.updateVault(p,s,true)
     G.reset(p,s)
     B.reset(s)
     s.glide=nil
+    s.slamming=nil
     s.spent=false
     s.flow=nil
     G.restoreWater(p,s)
@@ -66,7 +70,8 @@ local function tune(p,s,enabled)
     local m=p.CharacterMovement
     if not s.original then
         s.original={air=m.AirControl,fall=p["Fall Speed for Taking Damage"],
-            brake=m.BrakingDecelerationFalling,friction=m.FallingLateralFriction}
+            brake=m.BrakingDecelerationFalling,friction=m.FallingLateralFriction,
+            grav=m.GravityScale or 1.0}
     end
     local old=s.original
     m.AirControl=enabled and math.max(0.72,old.air) or old.air
@@ -95,6 +100,7 @@ local function tune(p,s,enabled)
     p.CrouchSlideImpulseStrength=enabled and 0 or old.impulse
     m.MaxWalkSpeed=enabled and p["Walking Speed"] or old.walk
     m.JumpZVelocity=enabled and 705 or old.jump
+    if not enabled and old.grav then m.GravityScale=old.grav end
     p.BP_PlayerTools["Has acquired Knife?"]=not enabled and old.knife
     s.enabled=enabled
     print("[OD] movement",enabled,"\n")
@@ -115,6 +121,7 @@ local function tick(p,s,dt)
     local mode=m.MovementMode
     local ground=mode==1 or mode==2
     local swimming=G.isSwimming(p)
+    s.airborne=not ground and not swimming
     local pos=W.copy(p:K2_GetActorLocation())
     s.time=s.time+dt
     W.audioTime=s.time
@@ -210,6 +217,16 @@ local function tick(p,s,dt)
     if s.course and s.course.machine and s.course.machine.toggleKneel and k.kneel and not prev.kneel then
         s.course.machine:toggleKneel()
     end
+    if s.course and s.course.machine and s.course.machine.cycleMutator and k.mutator and not prev.mutator then
+        s.course.machine:cycleMutator(p)
+    end
+    if s.course and s.course.machine and s.course.machine.toggleMusic and k.music and not prev.music then
+        s.course.machine:toggleMusic()
+    end
+    if s.original and s.original.grav then
+        local targetGrav=s.original.grav*((s.course and s.course.machine and s.course.machine.gravityScale) or 1.0)
+        if math.abs((m.GravityScale or 1.0)-targetGrav)>0.01 then m.GravityScale=targetGrav end
+    end
     local rise=0
     if lift and ground and lift.deck and (lift.speed or 0)>0 then
         local _,_,base=W.hit(p,pos,add(pos,v(0,0,-160)))
@@ -286,6 +303,21 @@ local function tick(p,s,dt)
         p["Strafing Speed"]=s.speeds["Strafing Speed"]*1.16
     end
     if ground then
+        if s.slamming then
+            local slam=s.slamming
+            s.slamming=nil
+            local machine=s.course and s.course.machine
+            local dmgMult=(machine and machine.damageDealtMult) or 1.0
+            W.vfx(p,"dustWide",pos,2.6)
+            W.vfx(p,"sparks",pos,1.6)
+            W.fxAt(p,"impactLarge",pos,0.78,0.88,"grapple_slam")
+            s.dip=math.max(s.dip or 0,4.5)
+            s.spent=false
+            s.dashAt=0
+            if machine and machine.onSlam then
+                machine:onSlam(p,pos,950,110*dmgMult)
+            end
+        end
         vel=Flow.carry(f,t,vel,wish,sliding)
         -- Damp residual world-space turning-tangent kick when landing idle on a moving Colossus hull.
         if f.landed and not boost and not s.glide and W.len(wish)<0.05 and (not active or not k.hook)
@@ -308,12 +340,27 @@ local function tick(p,s,dt)
         m.Velocity=vel
         s.spent=false
     elseif swimming then
+        if s.slamming then
+            s.slamming=nil
+            W.fxAt(p,"waterSplash",pos,0.92,0.72,"slam_water")
+            W.vfx(p,"steam",pos,1.5)
+        end
         -- Let native swimming drive movement until the player grapples or dashes out.
         s.spent=false
     elseif not active or not k.hook then
-        if t<(f.rushUntil or 0) then vel=Flow.carry(f,t,vel,wish,false) end
-        vel=Flow.strafe(vel,wish,dt*(f.airStart and 1.65 or 1))
-        m.Velocity=vel
+        if not s.slamming and ((k.slide and k.melee and (t<(s.slamWindowUntil or 0) or vel.Z<-420))
+                or (k.slide and not prev.slide and vel.Z<-780)) then
+            s.slamming={start=t}
+            W.fx(p,"skim",0.68,0.58,"slam_dive")
+        end
+        if s.slamming then
+            vel=v(vel.X*0.92,vel.Y*0.92,math.min(vel.Z,-1750))
+            m.Velocity=vel
+        else
+            if t<(f.rushUntil or 0) then vel=Flow.carry(f,t,vel,wish,false) end
+            vel=Flow.strafe(vel,wish,dt*(f.airStart and 1.65 or 1))
+            m.Velocity=vel
+        end
     end
     -- Ground braking otherwise consumes the impulse in a handful of frames.
     -- Follow the velocity left by collision resolution, never drive into a wall.

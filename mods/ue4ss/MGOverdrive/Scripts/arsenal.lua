@@ -77,13 +77,13 @@ local function fan(p,resolve,machine)
         local x=(i-8.5+0.55*(math.random()-0.5))/9
         local z=((i*7)%18-8.5+0.7*(math.random()-0.5))/9
         local dir=W.unit(add(add(forward,right,width*x),up,height*z))
-        local point,_,actor=W.hit(p,eye,add(eye,dir,1650))
+        local point,_,actor,comp=W.hit(p,eye,add(eye,dir,1650))
         if machine and W.valid(actor) then
             local target=machine.isTarget and machine:isTarget(actor)
                 or (W.valid(machine.pin) and actor:GetAddress()==machine.pin:GetAddress())
             if target then
                 local id=actor:GetAddress()
-                local h=partHits[id] or {actor=actor,point=point,count=0}
+                local h=partHits[id] or {actor=actor,point=point,comp=comp,count=0}
                 h.count=h.count+1
                 partHits[id]=h
             end
@@ -96,14 +96,15 @@ local function fan(p,resolve,machine)
             hits[e]=hit
         end
     end
+    local dmgMult=(machine and machine.damageDealtMult) or 1.0
     for _,h in pairs(partHits) do
-        machine:hit(p,h.actor,11*h.count,"shotgun",h.point,eye)
+        machine:hit(p,h.actor,11*h.count*dmgMult,"shotgun",h.point,eye,nil,h.comp)
     end
     -- Resolve the whole shell before a death can open a path behind a target.
     for e,hit in pairs(hits) do
         local a=e.actor
         if W.valid(a) and not a["Is Dead?"] then
-            a["Take Damage"](a,hit.damage,hit.point,eye,3,a.Mesh,false,false,false)
+            a["Take Damage"](a,hit.damage*dmgMult,hit.point,eye,3,a.Mesh,false,false,false)
             -- Horizontal shotgun displaces groups on Dredger decks.
             if e.dredger and W.valid(a) and not a["Is Dead?"] and a.LaunchCharacter then
                 local away=W.unit(v(hit.point.X-eye.X,hit.point.Y-eye.Y,0))
@@ -122,7 +123,7 @@ local function headshot(a,origin,dir)
     return along>0 and W.len(add(d,dir,-along))<=19
 end
 
-local function shoot(p,s,resolve,charge)
+local function shoot(p,s,resolve,charge,overcharged)
     local eye,dir=sight(p)
     local coil=charge~=nil
     local range=coil and 2400+13600*charge or 9500
@@ -130,14 +131,20 @@ local function shoot(p,s,resolve,charge)
     local finish=add(eye,dir,range)
     local ignore={p}
     local seen={}
+    local dmgMult=(s.machine and s.machine.damageDealtMult) or 1.0
+    local styleMult=(coil and overcharged and (charge or 0)>=0.45) and 1.25 or 1.0
+    if styleMult>1 and s.machine and s.machine.stats then
+        s.machine.stats.overchargeShots=(s.machine.stats.overchargeShots or 0)+1
+    end
     -- Trace again from the eye, ignoring only actors actually pierced.
     -- Cover between two enemies is still tested on every pass.
     for n=1,limit do
-        local point,_,actor=W.hit(p,eye,finish,nil,ignore)
+        local point,_,actor,comp=W.hit(p,eye,finish,nil,ignore)
         if not point then break end
         local pierced
         if s.machine then
-            pierced=s.machine:hit(p,actor,coil and 55+215*charge or 50,coil and "coil" or "revolver",point,eye,charge)
+            local baseDmg=coil and (55+215*charge)*styleMult or 50
+            pierced=s.machine:hit(p,actor,baseDmg*dmgMult,coil and "coil" or "revolver",point,eye,charge,comp)
         end
         local e=resolve(actor)
         if not e or seen[e] then
@@ -153,11 +160,11 @@ local function shoot(p,s,resolve,charge)
             ignore[#ignore+1]=actor
             local amount
             if coil then
-                amount=(55+215*charge)*(0.91^(n-1))
+                amount=(55+215*charge)*styleMult*(0.91^(n-1))*dmgMult
             else
                 local heavy=s.arena and s.arena.pack and not e.hound
                 local base=heavy and 100 or math.max(1,e.startHealth or 100)
-                amount=math.ceil(base*0.5)*(headshot(actor,eye,dir) and 2 or 1)
+                amount=math.ceil(base*0.5)*(headshot(actor,eye,dir) and 2 or 1)*dmgMult
             end
             actor["Take Damage"](actor,amount,point,eye,0,actor.Mesh,false,false,false)
             if n==limit then finish=point end
@@ -169,10 +176,13 @@ local function shoot(p,s,resolve,charge)
     end
     local g=s.gun
     local muzzle=add(add(eye,dir,55),v(0,0,-12))
-    W.line(p,g.beam,muzzle,finish,1.8+3*charge,"white")
+    W.line(p,g.beam,muzzle,finish,(styleMult>1 and 2.4 or 1.8)+3*charge,"white")
     g.fade=s.time+0.09+0.055*charge
     W.fx(p,"coil",1.14-0.31*charge,0.58)
     W.fx(p,"ring",1.36-0.42*charge,0.17+0.26*charge)
+    if styleMult>1 then
+        W.fx(p,"blast",1.18,0.42,"coil_overcharge")
+    end
 end
 
 function A.tick(p,s,player,fire,blocked,resolve)
@@ -220,7 +230,10 @@ function A.tick(p,s,player,fire,blocked,resolve)
         g.hum=W.charge(p)
     end
     if g.start then
-        local q=math.min(1,(now-g.start)/maxCharge)
+        local aerial=player.airborne or (player.grip and player.grip.latched)
+        if aerial then g.overcharged=true end
+        local effCharge=g.overcharged and (maxCharge/1.35) or maxCharge
+        local q=math.min(1,(now-g.start)/effCharge)
         player.coilCharge=q
         if W.valid(g.hum) then
             g.hum:SetPitchMultiplier(0.65+1.32*q)
@@ -232,10 +245,12 @@ function A.tick(p,s,player,fire,blocked,resolve)
             W.sound(p,0.74+0.21*stage,false)
         end
         if not fire then
+            local over=g.overcharged
+            g.overcharged=nil
             cancel(g)
             g.cooldown=now+0.54
             player.coilCharge,player.coilShot=0,q
-            shoot(p,s,resolve,q)
+            shoot(p,s,resolve,q,over)
             t["Play Fire Weapon Animation"](t)
         end
     end

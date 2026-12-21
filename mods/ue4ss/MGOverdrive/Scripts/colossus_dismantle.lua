@@ -220,6 +220,7 @@ function D.exposeCrown(p,m)
     W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.62,0.92,"crown_expose_bell")
     L.stagger(m.loco,2.6,-3.2,3.4)
     updateHullDamageState(m)
+    if m.announce then m:announce("CROWN CITADEL EXPOSED — DETONATE THE CORE!",4.5) end
     print("[Colossus] CROWN CITADEL EXPOSED — shutters sheared open, surviving systems overclocked\n")
     return true
 end
@@ -249,6 +250,9 @@ function D.destroySystem(p,m,sys,source)
     W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.68,0.82,"sys_bell_"..sys.id)
     L.stagger(m.loco,2.0,(sys.spec.listPitch or 0)*1.6,(sys.spec.listRoll or 0)*1.6)
     updateHullDamageState(m)
+    if m.announce then
+        m:announce(string.format("%s DESTROYED (%d/%d)",string.upper(sys.name),dm.broken,#dm.systems),3.5)
+    end
     print(string.format("[Colossus] system destroyed (%d/4): %s (%s) via %s\n",
         dm.broken,sys.id,sys.name,source or "weapon"))
     if dm.broken>=#dm.systems then
@@ -343,6 +347,19 @@ function D.pullCallback(m,info)
             sys.ripProgress=(sys.ripProgress or 0)+dt*(reel and reel>0 and 1.35 or 1.0)
             if sys.ripProgress>=D.RIP_TIME then
                 D.openCover(p,m,sys,"grapple")
+                return true
+            end
+            return false
+        end
+    end
+    -- M9 volatile deck ordnance canisters snap & detonate rapidly on grapple-yank!
+    if info.kind=="ordnance" and info.rippable and info.obj and not info.obj.detonated then
+        local ord=info.obj
+        return function(p,dt,load,reel)
+            info.ripProgress=(info.ripProgress or 0)+dt*(reel and reel>0 and 1.5 or 1.0)
+            if info.ripProgress>=0.22 then
+                local Hazards=require("colossus_hazards")
+                Hazards.detonateOrdnance(p,m,ord,"grapple")
                 return true
             end
             return false

@@ -28,6 +28,7 @@ function Z.breachGrate(p,m,b,source,wp)
     W.fxAt(p,"impactLarge",pos,0.78,0.90,"boiler_breach_"..b.side)
     W.fxAt(p,"heavyDoor",pos,0.85,0.76,"boiler_door_"..b.side)
     if m.stats then m.stats.shortcutsBreached=(m.stats.shortcutsBreached or 0)+1 end
+    if m.announce then m:announce("BOILER SHORTCUT BREACHED",3.0) end
     print(string.format("[Colossus] interior boiler shortcut breached (%s) via %s\n",b.side==1 and "fore" or "aft",source or "weapon"))
     return true
 end
@@ -168,6 +169,7 @@ function Z.tick(m,p,pos,dt,runState)
             vel.Z=math.max(vel.Z,1650+flow.Z/dt)
             cm:SetMovementMode(3,0)
             cm.Velocity=vel
+            if runState then runState.slamWindowUntil=math.max(runState.slamWindowUntil or 0,(runState.time or 0)+1.8) end
         end
 
         -- Breached interior steam-duct shortcut: rapid vertical ribcage launch behind dorsal defenses.
@@ -188,6 +190,7 @@ function Z.tick(m,p,pos,dt,runState)
                 vel.Z=math.max(vel.Z,1920+flow.Z/dt)
                 cm:SetMovementMode(3,0)
                 cm.Velocity=vel
+                if runState then runState.slamWindowUntil=math.max(runState.slamWindowUntil or 0,(runState.time or 0)+1.8) end
             end
         end
 

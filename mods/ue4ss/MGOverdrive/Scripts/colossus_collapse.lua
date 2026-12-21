@@ -170,8 +170,9 @@ function Collapse.printReport(m)
     local medalStr=rec and string.format(" medal=%s pb=%.1fs%s",rec.medal,rec.bestTime or 0,rec.isNewBest and "(NEW)" or "") or ""
     local splitStr=dm.splits and (" splits="..Records.formatSplits(dm.splits)) or ""
     local line=string.format(
-        "[Colossus] RUN REPORT config=%s stage=%s time=%.1fs systems=%d(%s) legs=%d pins=%d covers=%d pierce=%d garrisons=%d plates=%d shortcuts=%d kills=%d friendly=%d exit=%s left=%.1fs dmg=%d actors=%d movers=%d%s%s",
+        "[Colossus] RUN REPORT config=%s mut=%s stage=%s time=%.1fs systems=%d(%s) legs=%d pins=%d covers=%d pierce=%d garrisons=%d plates=%d shortcuts=%d ord=%d slams=%d kicks=%d warden=%d kills=%d friendly=%d exit=%s left=%.1fs dmg=%d actors=%d movers=%d%s%s",
         (m.config and m.config.name) or "standard",
+        m.mutator or "none",
         m.stage or "hunt",
         m.time or 0,
         dm.broken or 0,
@@ -183,6 +184,10 @@ function Collapse.printReport(m)
         st.garrisonsDestroyed or 0,
         st.platesCracked or 0,
         st.shortcutsBreached or 0,
+        st.ordnanceDetonated or 0,
+        st.slams or 0,
+        st.reelKicks or 0,
+        st.wardenDefeated and 1 or 0,
         st.defendersKilled or 0,
         st.friendlyKills or 0,
         co.exitTaken or "none",

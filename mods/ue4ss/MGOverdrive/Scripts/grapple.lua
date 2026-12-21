@@ -123,6 +123,7 @@ function G.release(p,s)
     if g.latched then
         local load=g.load or 0
         s.lag=add(s.lag or v(0,0,0),v(1.6*(g.side or 0),-2.4,1.3),load)
+        s.slamWindowUntil=math.max(s.slamWindowUntil or 0,(s.time or 0)+1.65)
     end
     g.latched=false
 end
@@ -336,7 +337,43 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
     if g.enemy then
         if G.contact(g.previous,delta) then
             local actor=g.enemy.actor
+            local eObj=g.enemy
             G.release(p,s)
+            -- M9 Kinetic Reel-Kick + Momentum Siphon: blunt impact, riot-shield strip,
+            -- knockback off Colossus decks, dash refresh, and +15 HP on aerial kick kills.
+            if W.valid(actor) and not actor["Is Dead?"] then
+                local ep=actor.K2_GetActorLocation and W.copy(actor:K2_GetActorLocation()) or pos
+                local machine=s.course and s.course.machine
+                local dmgMult=(machine and machine.damageDealtMult) or 1.0
+                if eObj.shield and W.valid(eObj.shield) then
+                    if machine and machine.shields then machine.shields[eObj.shield:GetAddress()]=nil end
+                    W.destroy(eObj.shield)
+                    eObj.shield=nil
+                    W.vfx(p,"wallBreak",ep,1.1)
+                end
+                if actor["Take Damage"] then
+                    pcall(actor["Take Damage"],actor,75*dmgMult,ep,pos,1,actor.Mesh,false,false,false)
+                end
+                local kickDir=W.unit(v(aim.X,aim.Y,0))
+                if W.len(kickDir)<0.1 then kickDir=W.unit(v(delta.X,delta.Y,0)) end
+                if W.valid(actor) and not actor["Is Dead?"] and actor.LaunchCharacter then
+                    pcall(actor.LaunchCharacter,actor,v(kickDir.X*1180,kickDir.Y*1180,480),true,true)
+                end
+                W.vfx(p,"sparks",ep,1.35)
+                W.fxAt(p,"impactLarge",ep,1.05,0.72,"reel_kick")
+                s.dip=math.max(s.dip or 0,2.6)
+                s.spent=false
+                s.dashAt=0
+                s.slamWindowUntil=math.max(s.slamWindowUntil or 0,(s.time or 0)+1.65)
+                if machine and machine.stats then
+                    machine.stats.reelKicks=(machine.stats.reelKicks or 0)+1
+                end
+                local killed=W.valid(actor) and actor["Is Dead?"]==true
+                if killed and p.BP_PlayerTools and p.BP_PlayerTools["Current Player Health"]~=nil then
+                    p.BP_PlayerTools["Current Player Health"]=math.min(100,p.BP_PlayerTools["Current Player Health"]+15)
+                    W.fx(p,"reward",1.38,0.52,"siphon_heal")
+                end
+            end
             local head=add(pos,v(0,0,p.CapsuleComponent:GetScaledCapsuleHalfHeight()-5))
             if W.hit(p,head,add(head,v(0,0,220)),actor) then return end
             G.updateVault(p,s,true)

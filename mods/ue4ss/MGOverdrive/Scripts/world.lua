@@ -10,7 +10,7 @@ function W.unit(a)
     if n<0.001 then return v(0,0,0) end
     return v(a.X/n,a.Y/n,a.Z/n)
 end
-function W.valid(a) return a and a:IsValid() end
+function W.valid(a) return a~=nil and a.IsValid~=nil and a:IsValid() end
 local cache={}
 local pinnedList,pinnedSet={},{}
 function W.pin(obj)
@@ -125,6 +125,9 @@ local heavySounds={
     foghorn2="EnvironmentSounds/Horn_Mountain_Call_B",
     bell="EnvironmentSounds/Bluezone_BC0251_heavy_metal_impact_factory_door_vibrating_02_03",
     thunder="EnvironmentSounds/Distant_Thunder",
+    storm="EnvironmentSounds/Storm_Cue",
+    musicPart1="Music/Lesser_Titanomachy_Part_1",
+    musicPart2="Music/Lesser_Titanomachy_Part_2",
     stoneShake="EnvironmentSounds/Stone_Shake_Cue",
     machineFar="EnvironmentSounds/Machine_2_Movement_Cue_FarAway",
     heavyDoor="EnvironmentSounds/Heavy_Industrial_Door_Cue",
@@ -268,6 +271,17 @@ function W.wind(p)
     if W.valid(cue) then
         return StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSound2D(p,cue,0.12,1.3,0,nil,false,true)
     end
+end
+function W.spawnLoop(p,key,volume,pitch)
+    local path=soundPath(key)
+    if not path then return nil end
+    local cue=asset(audio..path)
+    if not W.valid(cue) then return nil end
+    local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
+    if not gs or not gs.SpawnSound2D then return nil end
+    local ok,comp=pcall(gs.SpawnSound2D,gs,p,cue,volume or 0.28,pitch or 1.0,0,nil,false,true)
+    if ok and W.valid(comp) then return comp end
+    return nil
 end
 function W.dust(p,s,pos,power)
     local floor=W.hit(p,pos,W.add(pos,v(0,0,-180)))

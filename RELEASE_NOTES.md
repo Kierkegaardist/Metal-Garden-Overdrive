@@ -1,29 +1,31 @@
-# Metal Garden Overdrive — v0.4.0 Release Notes (Colossus Endgame Depth & Overdrive Records)
+# Metal Garden Overdrive — v0.5.0 Release Notes (M9 Colossus Boss & Combat Escalation)
 
 ## Highlights
 
-- **Brutalist Cathedral 12-Mesh Hero Kit (`MGOverdriveColossus_P`)**: Upgraded from 8 to **12 sculpted Blender/UE 5.0.3 hero Blueprints** (`CitadelTower`, `SummitBelfry`, `Flywheel`, `BoilerGantry` added; multi-tone poured/dark/mossy concrete slots, bolted leg flanges, taller double-cowled smokestacks with thicker plumes, horizontal boiler drums, and expanded Zone 3 Metal Garden industrial props — actor count cut from `435` down to `368`).
-- **Full 41-Cue Directional 3D Audio Pass**: Verified live with **sound ON** — 280 m spatialized Breakwater bay projection for alternating foghorns, resonant iron bell + overtone tolls, distant thunder footfalls, groaning superstructure steel, steam valves, heavy Crown blast doors, and collapse screeches (`41/41` cues loaded, `attOk=1`, `wideAttOk=1`).
-- **Post-Collapse Living Wreckage**: Surviving the Great Collapse settles the capsized Colossus into a walkable, half-submerged bay ruin (`-11°` pitch, `22°` roll) with dying embers, smoke, sparks, and coastal surf ambience until `F8` reset.
-- **Interior Boiler-Core Shortcuts & Interactive Flywheels**: Breach 2 exterior hull grates (`boiler_grate_fore/aft`) with a charged coil-gun shot to unlock interior vertical steam-duct flanking routes and kinematic 6-spoke flywheel slingshots (`0` extra movers).
-- **Persistent Campaign-Isolated Records, Medals & Splits**: Saves per-mode personal bests, S/A/B/C rank medals, system-dismantle splits, and Colossus variant clears (`standard` / `fortified` / `overclocked`) to `<SavedDir>/MGOverdrive_records.lua` — completely outside `SaveGames/save.sav` — across **The Stack**, **The Pit**, **The Breakwater**, and **The Colossus**.
-- **Compact Toggleable HUD (`H`) & Diegetic Signposting**: Drives Metal Garden's native `PlayerHUD_C` (`Text_Autosave` status bar + `BossHealthbar` Colossus integrity / collapse countdown, toggleable anytime with `H`) plus underbelly ascent chevrons.
-- **Water-Breach Grapple Physics & Multi-Run GC Stability Fix**:
-  - Grappling hook now stays active while swimming (`MovementMode 4/5`), filters water surface planes out of casts, and launches cleanly out of the bay with upward breach lift, `steam` mist VFX, and 3D `waterSplash` audio.
-  - All dynamically loaded assets (`112–125` UObjects) are rooted in `UGameInstance::ReferencedObjects` (`W.pin`), eliminating UE5 `FAudioDevice` garbage-collection crashes across multi-run sessions.
-- **Locomotion, Scale & Cross-Mode Polish**:
-  - Resolved the `hullRoot` idle-landing tangent kick (`1.1–1.2 cm` steady drift, `0` drops across `60 / 30 / 144 FPS`), upgraded Zone 1/3 vertical suspension cables to slender cylinders (`24` / `18 cm`) with fuller coastal footfall mist/dust rings, and added unified 3D audio + clear banners + damage-tracked records across The Stack, The Pit, and The Breakwater.
-  - Cleaned up the main menu to 4 modes (**The Stack**, **The Pit**, **The Breakwater**, **The Colossus**); legacy `Overdrive The Dredger` remains preserved opt-in via `MG_LEGACY_DREDGER=1`.
+- **Escalating Coastal Storm, Skybox Lightning & Dynamic Boss Music (`colossus_atmosphere.lua`)**:
+  - Dynamically shifts Breakwater's `DirectionalLight`, `SkyLight`, `ExponentialHeightFog`, furnace glow contrast, `BP_DistantStorm`, and real skybox lightning bolts (`BP_LightingStrikeArea_C`) + delayed 3D thunder across 5 dramatic encounter phases: **Hunt → Squall → Tempest → Great Collapse → serene Living Wreckage**, restoring stock lighting cleanly on reset and exit.
+  - Adds Metal Garden's stock boss soundtrack (`Lesser_Titanomachy_Part_1` → `Part_2` + `Storm_Cue`, **44/44** preloaded & GC-pinned audio cues), toggleable anytime with **`N`**.
+- **The Iron Warden — `BP_MechaBoss` Guardian Encounter (`colossus_warden.lua`)**:
+  - Preloads and deploys Metal Garden's multi-part **`BP_MechaBoss`** onto the Zone 3 Fore Crane Yard (`0` extra moving roots, `0.0 cm` drift via native `hullRoot` attachment, completely clear of M4/M8 boarding routes) once 2/4 fortress systems fall — or immediately under the **`titan`** mutator.
+  - Routes Overdrive's Revolver, Horizontal Shotgun, Charged Coil Gun (passing exact `Hit Component` for native missile-pod/melee-box breaks & hit-flashes), volatile ordnance blasts, and Kinetic Grapple-Slams directly into the Warden.
+  - Felling the Warden triggers an **Overdrive Surge** (full `100` HP heal, full ammo refill, `2.8 s` Colossus stagger, and `-25%` Crown Core HP).
+- **Visceral Grapple-Combat Verbs & Airborne Coil Overcharge (`grapple.lua`, `main.lua`, `arsenal.lua`)**:
+  - **Kinetic Grapple-Slam**: Dive-slam airborne (`Slide + Melee` after a swing/steam-jet/vault, or `Slide` while falling fast) for a `9.5 m` radial shockwave launching defenders off the Colossus, detonating ordnance, cracking hull plates, shattering pins/covers/leg locks, and refreshing dash.
+  - **Kinetic Reel-Kick & Momentum Siphon**: Reeling into defenders delivers a blunt `75` dmg impact launch, rips Shieldbearer riot shields off on contact, refreshes dash, and restores `+15` HP on aerial kick kills.
+  - **Airborne / Mid-Swing Coil Overcharge**: Charging the Coil Gun while airborne or mid-grapple charges **35% faster** and deals **+25% Overdrive bonus damage** with an electric `blast` crack.
+- **Interactive Volatile Deck Ordnance (`colossus_hazards.lua`)**:
+  - Added **6** hull-attached cylindrical furnace fuel canisters (`0` extra movers) across Zone 3 yards, ruins, and quays — shoot or grapple-yank them for `14.5 m` chain detonations that wipe squads, crack adjacent hull plating, blow open armor covers/pins, and blast the Iron Warden.
+- **5 Toggleable Colossus Mutators & Tactical HUD Callouts (`colossus.lua`, `hud.lua`)**:
+  - Press **`M`** anytime in Colossus mode to cycle mutators: **`none`**, **`tempest`** (full coastal lightning storm from second 0), **`lowgrav`** (`0.62x` gravity for huge aerial arcs), **`glass`** (`2.0x` damage dealt & taken), and **`titan`** (immediate Iron Warden deployment + faster stride & storm).
+  - Compact `H`-toggleable HUD now displays active mutator badges, live Iron Warden integrity (`WARDEN %`), and 3-second tactical callout banners (`LEG CRIPPLED`, `IRON WARDEN DEPLOYED`, `KINETIC SLAM xN!`, `CROWN CITADEL EXPOSED`), all logged cleanly in `RUN REPORT`.
 
 ## Verified Budgets & Checks
 
-- **1,174 offline Lua 5.4 checks** (`163 + 1,011`): `0` failures.
-- **Live Sound-ON Colossus M7/M8 (`m8FinalColossus`, `MG_SOUND=1`)**: `368` actors (`<= 450`), `28` moving roots (`<= 28`), `12/12` Blueprints (`0` proxies), `41/41` audio cues, `60 FPS: 16.67 ms`, `30 FPS: 33.33 ms`, `144 FPS cap: 11.78 ms avg / 14.62 ms max`, Living Wreckage + `MGOverdrive_records.lua` verified, `0` failures, real campaign save untouched.
-- **Live 3-FPS Locomotion (`m8Loco04`)**: `hullRoot` drift `1.1–1.2 cm`, `bay_fore` `1.9 cm`, `drops=0`, `maxV=0`, leg & bell 3D grapples `0.0 cm` max local error across `60 / 30 / 144 FPS`.
-- **Live Zero-Warp Continuous Beach-to-Summit Proofs**: knee-entry fore/aft (`m5Through`), **bell-pendulum boarding** (`m8Bell07`, `95.3 s`, `warpsAfterSpawn=0`), and **cap-triggered kneel boarding** (`m8Kneel08`, `92.5 s`, `warpsAfterSpawn=0`).
-- **Live Cross-Mode & Regression Checks**: The Stack (`m8Stack01`), The Pit (`m8Pit04`, sound ON), The Breakwater (`m8Breakwater04`, sound ON), and opt-in legacy Dredger (`m8DredgerOptIn`, `MG_LEGACY_DREDGER=1`) — all `0` failures, `real save untouched`.
+- **1,190 offline Lua 5.4 checks** (`163 + 1,027`): `0` failures.
+- **Live Sound-ON M9 Verification (`m9Verify05`, `MG_SOUND=1`)**: `12/12` Blueprints (`0` proxies), `374` actors (`<= 450`), `28` moving roots (`<= 28`), `44/44` audio cues (`attOk=1`, `wideAttOk=1`, `missing=none`), coastal storm + real skybox lightning (`shots/m9_colossus_storm.png`), live `BP_MechaBoss` Iron Warden anchored at `0.0 cm` drift (`shots/m9_colossus_warden.png`), Kinetic Grapple-Slam + ordnance + Warden splash (`900 -> 515` HP) & Overdrive Surge defeat (`100` HP, Crown `360 -> 270`), clean `F8` reset, `0` failures, real campaign save untouched.
+- **Live Sound-ON 30/60/144 FPS & Great Collapse (`m9ColossusM7`, `MG_SOUND=1`)**: `60 FPS: 16.67 ms`, `30 FPS: 33.33 ms`, **`144 cap: 11.90 ms avg / 14.11 ms max`**, `374` actors, `28` movers, `0` failures, real save untouched.
+- **Live Continuous Zero-Warp Beach-to-Summit Regression (`m9ThroughFore`)**: `91.8 s`, `warpsAfterSpawn=0`, `0` failures, real save untouched.
 
 ## Pending Human Verification
 
-- Subjective human playtest with audio ON (3D audio mix, feel, HUD readability, stuck-case sweep).
-- Online Steam achievement isolation check on a throwaway account / already-unlocked achievement.
+- Combined human playtest of `v0.5.0` with audio ON (44-cue 3D soundscape + boss music mix, Iron Warden & Grapple-Slam feel, mutators, HUD readability, stuck-case sweep, and online Steam achievement isolation check).

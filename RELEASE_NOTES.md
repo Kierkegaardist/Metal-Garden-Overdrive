@@ -1,3 +1,25 @@
+# Metal Garden Overdrive — v0.6.1 Release Notes (The Scrape, combat and motion pass)
+
+## What changed
+
+- **The boss attacks are easier to read.** The Bow Harbor Eye has charge rings, a dark socket when blinded and reacts to shots and cover. The Summit Bell draws back before it tolls, and from either upper stair landing you can aim at its glowing band and ring it with the shotgun. The Eye, Bell, crane, steam, flak and Warden now take turns instead of firing over each other.
+- **The Iron Warden fights properly on The Scrape.** Its vertical strike works and lands on the deck. Each missile launcher can be destroyed on its own, and a surviving launcher keeps firing on its turn. Shotgun pellets count against the armor piece they actually hit. Killing the Warden can no longer heal the Crown.
+- **Boiler sabotage moves.** Boiler doors recoil and fall away, valves follow your grapple tension and flywheels speed up as the boiler overloads.
+- **Crane cargo falls like it weighs something.** Shooting a shear pin drops the pod at game gravity onto the deck. A pod that clips the Warden staggers it.
+- **The giant looks and moves better.** Darker legs with worn bands, pressure gauges, a trussed crane arm, service doors and a tower arcade. The hull banks into turns and settles when it kneels.
+
+## Known problems
+
+- Still no human playtest of this build. Sound mix, online achievements and other-mod compatibility are unverified.
+- One automated test run crashed once on returning to the main menu and could not be reproduced.
+
+## Checks
+
+- 1,380 offline Lua 5.4 checks (1,181 course + 199 unit), 0 failures.
+- Live automated runs of the boilers, Warden launchers, cargo drops and the Impervious version exited cleanly with the real save untouched.
+
+---
+
 # Metal Garden Overdrive — v0.6.0 Release Notes (The Scrape)
 
 ## What changed

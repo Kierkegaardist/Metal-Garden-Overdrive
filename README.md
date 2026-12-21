@@ -2,6 +2,8 @@
 
 **[Download Metal Garden Overdrive v0.5.0 (Colossus Boss & Combat Escalation)](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.5.0/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Release notes](RELEASE_NOTES.md) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
 
+![The Colossus striding across Breakwater bay](docs/trailer.gif)
+
 Turn a sprint into a slide, hook the beam above you, then let go at the bottom of the swing to launch across the gap. Overdrive adds four standalone challenge modes to the main menu of [Metal Garden](https://store.steampowered.com/app/3539440/) — from **The Stack** parkour course up to **The Colossus**, a walking brutalist-cathedral mechanical super-giant striding across the Breakwater bay. Start with **The Stack** to learn the grapple.
 
 | Mode | What to expect |

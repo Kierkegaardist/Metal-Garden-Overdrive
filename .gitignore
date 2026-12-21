@@ -4,6 +4,9 @@
 !/RELEASE_NOTES.md
 !/COLOSSUS.md
 !/DREDGER.md
+!/docs/
+/docs/*
+!/docs/trailer.gif
 !/Install.cmd
 !/Install-With-Lift.cmd
 !/Install-With-Colossus.cmd

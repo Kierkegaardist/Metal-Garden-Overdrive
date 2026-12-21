@@ -10,6 +10,9 @@ function P.start(p,s,layout)
     s.bolts={}
     s.waveAt=0.8
     s.wave=0
+    s.damageTaken=0
+    s.lastRecord=nil
+    s.wave5Recorded=false
     local t=p.BP_PlayerTools
     t["Has acquired Sniper Rifle?"]=true
     t["Has acquired Knife?"]=true
@@ -106,6 +109,7 @@ function P.rush(p,s,r,dt)
         r.lag=v(-side*2.6,-4.8,2.1)
         r.dip=math.max(r.dip or 0,1.9)
         W.fx(p,"land",0.76,0.25)
+        if W.fxAt and point then W.fxAt(p,"impactLarge",point,1.15,0.42,"rush_break") end
         if r.glide then W.dust(p,r,point,0.85) end
     end
 end
@@ -144,11 +148,12 @@ function P.kill(p,s,e,pos)
         s.rewardAt=s.time+0.55
     end
 end
-local function damage(p,pos,source,amount,kind)
+local function damage(p,pos,source,amount,kind,s)
     local t=p.BP_PlayerTools
     if t[health]>0 then
         -- Bypass campaign injuries and the last-chance pause at 1 HP.
         t[health]=math.max(0,t[health]-amount)
+        if s then s.damageTaken=(s.damageTaken or 0)+amount end
         t["Play Damage Visual Effects"](t,pos,source,kind)
     end
 end
@@ -173,7 +178,12 @@ function P.tick(p,s,dt,pos)
         if clear then
             if s.wave==5 and not s.wave5Recorded and s.arena and s.arena.name then
                 s.wave5Recorded=true
-                local rec=Records.record(s.arena.name,s.time or 0)
+                local rec=Records.record(s.arena.name,s.time or 0,{stats={damageTaken=s.damageTaken or 0}})
+                s.lastRecord=rec
+                if W.fx then W.fx(p,"reward",1.22,0.38,"wave5_clear") end
+                print(string.format("[%s] RUN REPORT mode=%s time=%.1fs kills=%d dmg=%d medal=%s pb=%.1fs%s\n",
+                    s.arena.name,s.arena.name,s.time or 0,s.kills or 0,math.floor(s.damageTaken or 0),
+                    rec.medal,rec.bestTime or 0,rec.isNewBest and "(NEW)" or ""))
                 print(string.format("[%s] 5-WAVE CLEAR time=%.1fs medal=%s pb=%.1fs%s\n",
                     s.arena.name,s.time or 0,rec.medal,rec.bestTime or 0,rec.isNewBest and " (NEW PB!)" or ""))
             end
@@ -190,6 +200,7 @@ function P.tick(p,s,dt,pos)
                 end
                 for _,d in ipairs(entries) do s.queue[#s.queue+1]={z,d} end
                 t["Grenade Amount"]=math.max(3,t["Grenade Amount"])
+                if s.wave>1 and W.fxAt then W.fxAt(p,"horn",pos,1.06,0.36,"wave_horn") end
                 print("[",z.name,"] wave ",s.wave," size ",#entries,"\n")
             end
         end
@@ -202,7 +213,7 @@ function P.tick(p,s,dt,pos)
         local hit=P.contact(b.pos,b.dir,len(add(wall or nextPos,b.pos,-1)),pos,
             cap:GetScaledCapsuleHalfHeight(),cap:GetScaledCapsuleRadius())
         if hit then
-            damage(p,pos,b.source,b.amount or 9,0)
+            damage(p,pos,b.source,b.amount or 9,0,s)
             if b.onHit then b.onHit(p,pos,b) end
         elseif wall and b.onWall then
             b.onWall(p,wall,b)
@@ -261,7 +272,7 @@ function P.drive(p,s,e,ep,pos)
     if e.hound then
         if e.bite then
             if t>=e.bite then
-                if len(delta)<245 and not W.hit(p,ep,pos,a) then damage(p,pos,ep,18,1) end
+                if len(delta)<245 and not W.hit(p,ep,pos,a) then damage(p,pos,ep,18,1,s) end
                 e.bite=nil
                 a:LaunchCharacter(v(-dir.X*440,-dir.Y*440,220),true,true)
             end

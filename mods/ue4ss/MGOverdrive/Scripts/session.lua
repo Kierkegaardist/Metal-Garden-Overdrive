@@ -30,6 +30,10 @@ local BLACK={R=0,G=0,B=0,A=1}
 -- startup -> menu -> travel -> playing -> leaving -> menu
 local phase,generation,menuPawn,active,run="startup"
 local row,arenaRow,spillwayRow,dredgerRow,colossusRow,installed,hooked,arena
+local legacyDredger=false
+local function legacyDredgerEnabled()
+    return legacyDredger or (os and os.getenv and os.getenv("MG_LEGACY_DREDGER")=="1")
+end
 local runId=0
 local current -- per-run token handed to main.lua; a new one means a new run
 
@@ -120,7 +124,7 @@ local function menu(p)
     row=install(m,p,"The Stack")
     arenaRow=install(m,p,"The Pit")
     spillwayRow=install(m,p,"The Breakwater")
-    dredgerRow=install(m,p,"The Dredger")
+    dredgerRow=legacyDredgerEnabled() and install(m,p,"The Dredger") or nil
     colossusRow=install(m,p,"The Colossus")
 end
 
@@ -190,5 +194,9 @@ return function(fn)
         end
     end)
     -- For tools/tests only. The menu row is the real entry point.
-    return {enter=enter,phase=function() return phase end}
+    return {
+        enter=enter,
+        phase=function() return phase end,
+        setLegacyDredger=function(flag) legacyDredger=flag==true end,
+    }
 end

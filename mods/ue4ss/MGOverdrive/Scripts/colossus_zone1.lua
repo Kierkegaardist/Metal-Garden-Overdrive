@@ -77,12 +77,12 @@ function Z.build(m,p,keep,fixed,linked)
         route.chute=ramp
         for _,k in ipairs({-1,1}) do
             linked(ramp,rp,rr,v(0,k*500,140),v(2280,80,265),"iron","coaming"..suffix..k)
-            fixed(v(s*5940,s*1900+k*500,-4260),v(65,65,3380),"iron")
+            fixed(v(s*5940,s*1900+k*500,-4260),v(44,44,3380),"iron")
             linked(bridge,bp,br,v(0,k*363,-43),v(6000,45,135),"iron")
-            linked(lift,lp,lr,v(0,k*475,1890),v(65,65,3800),"cable")
+            linked(lift,lp,lr,v(0,k*475,1890),v(24,24,3800),"cable")
             linked(lift,lp,lr,v(k*565,0,0),v(32,1010,95),"stripes")
             for _,x in ipairs({-2340,2340}) do
-                linked(bridge,bp,br,v(x,k*350,870),v(42,42,1740),"cable")
+                linked(bridge,bp,br,v(x,k*350,870),v(18,18,1740),"cable")
             end
         end
         linked(ramp,rp,rr,v(s*1138,0,0),v(18,220,24),"amber")

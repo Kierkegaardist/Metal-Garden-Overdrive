@@ -288,12 +288,22 @@ local function tick(p,s,dt)
     if ground then
         vel=Flow.carry(f,t,vel,wish,sliding)
         -- Damp residual world-space turning-tangent kick when landing idle on a moving Colossus hull.
-        if f.landed and not boost and not s.glide and W.len(wish)<0.05
+        if f.landed and not boost and not s.glide and W.len(wish)<0.05 and (not active or not k.hook)
                 and s.course and s.course.machine and s.course.machine.stableFloor then
             local _,_,base=W.hit(p,pos,add(pos,v(0,0,-180)))
             if W.valid(base) and not s.course.machine:stableFloor(base) then
-                vel=v(vel.X*0.25,vel.Y*0.25,vel.Z)
+                s.hullLandDampUntil=t+0.18
             end
+        end
+        if s.hullLandDampUntil and t<=s.hullLandDampUntil then
+            if boost or s.glide or W.len(wish)>=0.05 or (active and k.hook) then
+                s.hullLandDampUntil=nil
+            else
+                f.carry=nil
+                vel=v(0,0,vel.Z)
+            end
+        else
+            s.hullLandDampUntil=nil
         end
         m.Velocity=vel
         s.spent=false

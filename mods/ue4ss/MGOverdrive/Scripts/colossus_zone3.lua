@@ -127,7 +127,7 @@ function Z.build(m,p,keep,fixed)
         end
         route.crane=put(3850,1700,2330,v(1900,240,120),"rust1","z3cranebeam")
         put(3300,1700,2450,v(320,300,120),"iron")
-        put(3800,1700,2080,v(30,30,380),"cable")
+        put(3800,1700,2080,v(20,20,380),"cable")
         put(3800,1700,1830,v(260,260,200),"iron","z3hook")
         put(3300,1300,T1+150,v(500,300,300),"rust3","z3crateA")
         put(3300,1300,T1+450,v(380,260,300),"rust1","z3crateB")

@@ -61,6 +61,12 @@ function HUD.format(s,encStatus)
 
     if not s.arena and course then
         local total=#(course.layout and course.layout.checkpoints or {})
+        if course.finished and course.lastRecord then
+            local rec=course.lastRecord
+            local tag=rec.isNewBest and " NEW PB" or ""
+            return string.format("THE STACK CLEAR  %s [%s]%s  |  PB %s  |  F8 RETRY",
+                fmtTime(course.runTime or s.time),rec.medal,tag,fmtTime(rec.bestTime)),nil
+        end
         local rec=Records.get("Stack")
         local pb=rec and string.format("  |  PB %s [%s]",fmtTime(rec.bestTime),rec.bestMedal) or ""
         return string.format("THE STACK  %s  |  CP %d/%d%s",fmtTime(course.runTime or s.time),course.index or 1,total,pb),nil
@@ -70,6 +76,12 @@ function HUD.format(s,encStatus)
         local st=encStatus
         local wave=(st and st.wave) or 0
         local kills=(st and st.kills) or 0
+        local clearRec=st and st.lastRecord
+        if clearRec then
+            local tag=clearRec.isNewBest and " NEW PB" or ""
+            return string.format("%s  %s  |  WAVE %d  |  KILLS %d  |  5W [%s]%s  PB %s",
+                string.upper(s.arena.name),fmtTime(s.time),wave,kills,clearRec.medal,tag,fmtTime(clearRec.bestTime)),nil
+        end
         local rec=Records.get(s.arena.name)
         local pb=rec and string.format("  |  PB %s [%s]",fmtTime(rec.bestTime),rec.bestMedal) or ""
         return string.format("%s  %s  |  WAVE %d  |  KILLS %d%s",

@@ -221,7 +221,7 @@ function E.resolve(actor)
 end
 function E.status()
     if not s then return nil end
-    return {alive=alive(s),kills=s.kills,spawned=s.spawned,ready=s.ready,cleared=s.cleared,wave=s.wave}
+    return {alive=alive(s),kills=s.kills,spawned=s.spawned,ready=s.ready,cleared=s.cleared,wave=s.wave,lastRecord=s.lastRecord}
 end
 function E.state() return s end
 

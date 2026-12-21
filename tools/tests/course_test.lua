@@ -1275,6 +1275,15 @@ do
         local hudStack,barStack=HUD.format({time=28.4,course={runTime=28.4,index=4,layout={checkpoints={1,2,3,4,5,6,7}}}})
         check("m8 HUD formats The Stack with timer & checkpoint progress",
             hudStack:find("THE STACK",1,true)~=nil and hudStack:find("CP 4/7",1,true)~=nil and barStack==nil,hudStack)
+        local hudStackClear=HUD.format({time=34.2,course={runTime=34.2,index=7,finished=true,lastRecord={medal="S",bestTime=34.2,isNewBest=true},layout={checkpoints={1,2,3,4,5,6,7}}}})
+        check("m8 HUD formats The Stack clear banner with medal & NEW PB",
+            hudStackClear:find("THE STACK CLEAR",1,true)~=nil and hudStackClear:find("[S] NEW PB",1,true)~=nil,hudStackClear)
+        local hudPitClear=HUD.format({time=62.0,arena={name="Pit"}},{wave=5,kills=28,lastRecord={medal="S",bestTime=62.0,isNewBest=true}})
+        check("m8 HUD formats Pit 5-wave clear medal & PB",
+            hudPitClear:find("PIT",1,true)~=nil and hudPitClear:find("5W [S] NEW PB",1,true)~=nil,hudPitClear)
+        local hudBwClear=HUD.format({time=105.5,arena={name="Breakwater"}},{wave=5,kills=48,lastRecord={medal="S",bestTime=105.5,isNewBest=false}})
+        check("m8 HUD formats Breakwater 5-wave clear medal & PB",
+            hudBwClear:find("BREAKWATER",1,true)~=nil and hudBwClear:find("5W [S]",1,true)~=nil,hudBwClear)
         check("m8 total Colossus actors & moving roots stay strictly within budget (<=450 / <=28)",
             cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
             string.format("actors=%d movers=%d",cm.spawnedActors,cm.lastMovingRoots))

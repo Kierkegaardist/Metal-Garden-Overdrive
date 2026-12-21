@@ -43,7 +43,7 @@ end
 function F.reset(p,f,cycle)
     if f.machine then f.machine:reset(cycle) end
     if f.lift then f.lift:reset() end
-    if f.index==1 then f.runTime=0 f.finished=false end
+    if f.index==1 then f.runTime=0 f.finished=false f.lastRecord=nil end
     f.safe,f.unsupported=nil,nil
     local pos=point(f.layout.checkpoints[f.index])
     warp(p,f,W.add(pos,v(0,0,p.CapsuleComponent:GetScaledCapsuleHalfHeight()+6)),{Pitch=f.layout.pitch or 0,Yaw=F.yaw(f.index,f.layout),Roll=0})
@@ -178,10 +178,15 @@ function F.tick(p,f,pos,ground,dt,attached,runState)
         if math.abs(d.Z)<160 and d.X*d.X+d.Y*d.Y<300^2 then
             f.index=i
             W.sound(p,i==#layout.checkpoints and 1.65 or 1.2,false)
+            if W.fxAt then W.fxAt(p,"ring",pos,i==#layout.checkpoints and 1.35 or 1.05,0.28,"stack_cp") end
             print("[OD] checkpoint",i,"\n")
             if i==#layout.checkpoints and not f.finished then
                 f.finished=true
                 local rec=Records.record("Stack",f.runTime or 0)
+                f.lastRecord=rec
+                if W.fx then W.fx(p,"reward",1.24,0.34,"stack_clear") end
+                print(string.format("[OD] RUN REPORT mode=Stack time=%.1fs medal=%s pb=%.1fs%s\n",
+                    f.runTime or 0,rec.medal,rec.bestTime or 0,rec.isNewBest and "(NEW)" or ""))
                 print(string.format("[OD] STACK CLEAR time=%.1fs medal=%s pb=%.1fs%s\n",
                     f.runTime or 0,rec.medal,rec.bestTime or 0,rec.isNewBest and " (NEW PB!)" or ""))
             end

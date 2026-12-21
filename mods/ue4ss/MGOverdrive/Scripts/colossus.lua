@@ -441,15 +441,17 @@ function Colossus:tick(p,pos,dt,ground,runState)
             self:setKneel(false)
         end
     end
-    -- Stagger concentric dust bursts past the 22 m sole, anchored at touchdown.
+    -- Stagger concentric dust + coastal spray rings past the 22 m sole, anchored at touchdown.
     local wave=self.wave
     if wave and self.time>=wave.nextAt then
         for i=1,8 do
             local angle=(i+wave.ring*0.5)*math.pi/4
-            local radius=1100+wave.ring*550
-            W.vfx(p,"dustWide",add(wave.pos,v(radius*math.cos(angle),radius*math.sin(angle),50)),2.1/wave.ring)
+            local radius=1200+(wave.ring-1)*650
+            local rp=add(wave.pos,v(radius*math.cos(angle),radius*math.sin(angle),110))
+            W.vfx(p,"dustWide",rp,3.2/wave.ring)
+            if i%2==0 then W.vfx(p,"steam",add(rp,v(0,0,50)),2.6/wave.ring) end
         end
-        wave.nextAt=self.time+0.18
+        wave.nextAt=self.time+0.16
         wave.ring=wave.ring+1
         if wave.ring>2 then self.wave=nil end
     end
@@ -494,10 +496,11 @@ function Colossus:tick(p,pos,dt,ground,runState)
         if ev.kind=="footfall" then
             self.footfalls=self.footfalls+1
             local wp=worldAt(ev.pos)
-            self.wave={pos=wp,nextAt=self.time+0.12,ring=1}
+            self.wave={pos=wp,nextAt=self.time+0.10,ring=1}
             Hazards.onFootfall(p,self,wp,pos,runState)
-            W.vfx(p,"dustWide",add(wp,v(0,0,80)),4.5)
-            W.vfx(p,"excavate",add(wp,v(0,0,40)),3.2)
+            W.vfx(p,"dustWide",add(wp,v(0,0,110)),4.8)
+            W.vfx(p,"steam",add(wp,v(0,0,150)),3.6)
+            W.vfx(p,"excavate",add(wp,v(0,0,70)),3.4)
             W.fxAt(p,"mechStep",wp,0.68,0.95,"col_step_"..ev.leg)
             W.fxAt(p,"waterSplash",wp,0.75,0.82,"col_splash_"..ev.leg)
             W.fxAt(p,"impactLarge",wp,0.52,0.85,"col_impact_"..ev.leg)
@@ -689,10 +692,11 @@ function C.build(p,f)
     -- 5. Swinging Bell-Pendulum under midship keel
     self.bellActor=spawnPart("bell",worldAt(loco.bellHinge),loco.bellRot,v(1600,1600,2600),"iron")
     self:registerActor(self.bellActor,"bell",false)
-    local function linked(parent,origin,rot,off,size,mat,role,tilt)
+    local function linked(parent,origin,rot,off,size,mat,role,tilt,cyl)
         local pos=Loco.localToWorld(off,origin,rot)
         local r=tilt and Loco.composeRot(rot,tilt) or rot
-        local a=keep(W.box(p,pos,size,mat,role~=nil,false,r))
+        local isCyl=cyl or (mat=="cable" and size.Z>size.X*2 and size.Z>size.Y*2)
+        local a=keep(W.box(p,pos,size,mat,role~=nil,isCyl,r))
         -- Reapply after W.box enables mobility. Spawn rotation alone left gaps at ramp toes in game.
         if tilt then placeWorld(a,pos,r,true) end
         a:K2_AttachToActor(parent,FName("None"),1,1,1,false)

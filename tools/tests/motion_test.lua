@@ -432,20 +432,38 @@ do
         return w
     end
     restart(menuPawn)
-    check("five rows",#rows==5 and rows[3]["Main Menu Text"]:ToString()=="Overdrive The Breakwater" and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Dredger" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Colossus")
+    check("four default rows (legacy Dredger gated)",#rows==4 and rows[1]["Main Menu Text"]:ToString()=="Overdrive The Stack" and rows[2]["Main Menu Text"]:ToString()=="Overdrive The Pit" and rows[3]["Main Menu Text"]:ToString()=="Overdrive The Breakwater" and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Colossus")
     local click=hooks["/Game/CustomContent/Player/UI/Widget_MainSelection.Widget_MainSelection_C:Call Button Click"]
-    for _,i in ipairs({5,4,3,2,1}) do
+    for _,i in ipairs({4,3,2,1}) do
         queue={}
         click(param(rows[i]))
         click(param(rows[i]))
         flush(1000)
         restart(i>=3 and campaign or stackPawn)
         hooks[tickKey](i>=3 and param(campaign) or wrap,param(0.016))
-        local expected=i==5 and require("colossus") or i==4 and require("dredger") or i==3 and require("spillway") or i==2 and require("pit") or nil
+        local expected=i==4 and require("colossus") or i==3 and require("spillway") or i==2 and require("pit") or nil
         check("menu routes row "..i,api.phase()=="playing" and selectedLayout==expected)
         restart(menuPawn)
-        check("return from row "..i,#rows==5 and not require("guard").armed())
+        check("return from row "..i,#rows==4 and not require("guard").armed())
     end
+    -- Opting into legacy Dredger restores the 5th menu row on a fresh menu build.
+    api.setLegacyDredger(true)
+    rows={}
+    menu=setmetatable({
+        ["Is a Pause Menu?"]=false,IsInViewport=function() return true end,
+        Widget_MainSelection_160=menu.Widget_MainSelection_160,
+        GetAddress=function() return 42 end,
+    },{__index=actor("MainMenuLevel",42)})
+    restart(menuPawn)
+    check("legacy Dredger opt-in restores five rows",#rows==5 and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Dredger" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Colossus")
+    queue={}
+    click(param(rows[4]))
+    flush(1000)
+    restart(campaign)
+    hooks[tickKey](param(campaign),param(0.016))
+    check("legacy Dredger row routes to dredger",api.phase()=="playing" and selectedLayout==require("dredger"))
+    restart(menuPawn)
+    api.setLegacyDredger(false)
 end
 -- A crash leaves a copy; never overwrite a possibly newer save at startup.
 put(tmp.."MGOverdrive-guard.sav","OLDER")

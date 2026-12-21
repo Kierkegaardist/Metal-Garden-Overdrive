@@ -49,6 +49,7 @@ function W.flushPins()
 end
 local function asset(path,load)
     if W.valid(cache[path]) then return cache[path] end
+    if not StaticFindObject then return nil end
     local name=path.."."..path:match("[^/]+$")
     local a=StaticFindObject(name)
     if load and not W.valid(a) then a=LoadAsset(name) end
@@ -292,7 +293,10 @@ function W.prepare(s,course)
         asset(dust,true)
         asset(vfx.steam,true)
         asset(audio..heavySounds.waterSplash,true)
+        asset(audio..heavySounds.horn,true)
+        asset(audio..heavySounds.impactLarge,true)
         asset(attenuation,true)
+        asset(wideAttenuation,true)
         for key,name in pairs(materials) do
             if course or key=="amber" or key=="brace" then asset("/Game/CustomContent/Assets/MaterialInstances/MI_"..name,true) end
         end

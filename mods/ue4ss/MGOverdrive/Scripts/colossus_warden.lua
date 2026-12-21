@@ -11,7 +11,7 @@ local Warden={}
 
 Warden.BOSS_PATH="/Game/CustomContent/Blueprints/Boss/BP_MechaBoss.BP_MechaBoss_C"
 Warden.AI_PATH="/Game/CustomContent/Blueprints/Boss/AI_MechaBoss.AI_MechaBoss_C"
-Warden.PAD_OFF=v(3800,650,355)
+Warden.PAD_OFF=v(3950,1040,355)
 Warden.BASE_HP=900
 
 local bossClass=nil
@@ -110,9 +110,9 @@ function Warden.spawn(p,m)
     if not w or w.spawned or w.defeated then return false end
     if not W.valid(bossClass) or not p or not p.GetWorld then return false end
     local hp,hr=m:getHullFrame()
-    -- Spawn 12 m above the Fore Crane Yard in clear sky so BP_MechaBoss's massive collision boxes
-    -- never collide during SpawnActor, then seat cleanly onto the deck.
-    local wp=L.localToWorld(add(w.off,v(0,0,1200)),hp,hr)
+    -- Spawn 32 m above the Fore Crane Yard in crystal-clear open sky (well above crane gantry & cargo)
+    -- so BP_MechaBoss's 10 m capsule never collides during SpawnActor, then seat cleanly onto the deck.
+    local wp=L.localToWorld(add(w.off,v(0,0,3200)),hp,hr)
     local rot={Pitch=0,Yaw=(hr and hr.Yaw or 0)+180,Roll=0}
     local ok,boss=pcall(function() return p:GetWorld():SpawnActor(bossClass,wp,rot) end)
     if not ok or not W.valid(boss) then

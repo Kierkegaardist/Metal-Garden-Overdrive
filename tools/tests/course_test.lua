@@ -1270,7 +1270,7 @@ do
             not b1.breached and b1.grateInfo.hp==120 and not co.wreckage and not cm.loco.wreckageActive)
         local hudHunt,barHunt=HUD.format(mockState)
         check("m8 HUD formats Colossus hunt state with variant, systems, legs & boss bar",
-            hudHunt:find("COLOSSUS [STD]",1,true)~=nil and hudHunt:find("SYS 0/4",1,true)~=nil
+            hudHunt:find("THE SCRAPE [STD]",1,true)~=nil and hudHunt:find("SYS 0/4",1,true)~=nil
             and barHunt~=nil and barHunt>0.99,hudHunt)
         local hudStack,barStack=HUD.format({time=28.4,course={runTime=28.4,index=4,layout={checkpoints={1,2,3,4,5,6,7}}}})
         check("m8 HUD formats The Stack with timer & checkpoint progress",
@@ -1398,6 +1398,124 @@ do
         check("m9 total Colossus actors & moving roots stay strictly within budget (<=450 / <=28)",
             cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
             string.format("actors=%d movers=%d",cm.spawnedActors,cm.lastMovingRoots))
+
+        -- 5. Gameplay Responsiveness, Interior Boiler Pressure Valve, Summit Bell Resonance & Phase HUD
+        F.reset(p,colStage,false)
+        -- Non-lethal leg lock hit produces live target readout & arms defensive leg steam blowout
+        local leg1Ankle=cm.legActors[1].ankle
+        cm:hit(m5Player,leg1Ankle.actor,50,"revolver")
+        check("gameplay leg lock partial hit sets live HP target readout & arms defensive steam vent",
+            cm.targetText~=nil and cm.targetText:find("50%%",1,false)~=nil and cm.legVent~=nil,cm.targetText)
+        -- Armored hull ricochet sets helpful guidance hint without returning pierce
+        local armorHit=cm:hit(m5Player,cm.hullRoot,50,"revolver",cm:getDeckPoint(W.v(0,0,0)))
+        check("gameplay armored hull hit gives ricochet hint cleanly",
+            armorHit==false and cm.targetText~=nil and cm.targetText:find("ARMORED",1,true)~=nil,cm.targetText)
+        -- Breaching boiler grate reveals interior pressure valve; blowing valve damages Cooling & surges updraft
+        local bf=cm.boilers[1]
+        cm:hit(m5Player,bf.grate,45,"coil",nil,nil,0.85)
+        check("gameplay breaching boiler grate reveals interior pressure valve",
+            bf.breached and bf.valve~=nil and not bf.valveBlown)
+        local coolBefore=cm.dismantle.byId.cooling.hp
+        local pullValve=Dismantle.pullCallback(cm,bf.valveInfo)
+        check("gameplay grapple-ripping interior boiler valve overloads Cooling system & surges updraft",
+            pullValve~=nil and pullValve(m5Player,0.6,1,1)==true and bf.valveBlown
+            and cm.dismantle.byId.cooling.coverOpen and cm.dismantle.byId.cooling.hp<coolBefore
+            and (bf.surgeUntil or 0)>cm.time,
+            string.format("hp=%d->%d",coolBefore,cm.dismantle.byId.cooling.hp))
+        -- Summit Great Bell resonance damages exposed Crown Core & enters 8s cooldown
+        Dismantle.exposeCrown(m5Player,cm)
+        local crownHpBefore=cm.dismantle.crownCore.hp
+        local bellOk=cm:hit(m5Player,cm.zone4.summitBell,50,"revolver")
+        local bellCd=cm:hit(m5Player,cm.zone4.summitBell,50,"revolver")
+        check("gameplay Summit Great Bell resonance shakes exposed Crown Core & respects cooldown",
+            bellOk==true and bellCd==false and cm.dismantle.crownCore.hp<crownHpBefore
+            and (cm.stats.bellTolls or 0)==1,
+            string.format("crown=%d->%d",crownHpBefore,cm.dismantle.crownCore.hp))
+        -- Phase-aware HUD shows live objective guidance for Crown Exposed & Dorsal Systems
+        local hudCrown=HUD.format({time=cm.time,course=colStage})
+        check("gameplay HUD displays Crown Summit objective & bell hint when exposed",
+            hudCrown:find("DESTROY CROWN CORE",1,true)~=nil and hudCrown:find("BELL",1,true)~=nil,hudCrown)
+        F.reset(p,colStage,false)
+        cm.lastPlayerPos=cm:getDeckPoint(W.v(3800,1100,355))
+        local hudDorsal=HUD.format({time=cm.time,course=colStage})
+        check("gameplay HUD displays nearest dorsal system, action & distance on hull",
+            hudDorsal:find("OBJ:",1,true)~=nil and hudDorsal:find("m ",1,true)~=nil,hudDorsal)
+
+        -- 6. Living Boss Director: Bow Eye, Great Bell Toll (airborne dodge -> Overdrive), Stern Jetwash & Diegetic Visual Tells
+        local Boss=require("colossus_boss")
+        F.reset(p,colStage,false)
+        check("boss director initialized with Bow Eye weakpoint, diegetic tells & actor/mover budget intact",
+            cm.boss~=nil and cm.boss.eyeActor~=nil and cm.boss.eyeOrb~=nil and cm.boss.eyeLight~=nil
+            and cm.boss.bellLight~=nil and cm.boss.sternLight~=nil and not cm.boss.eyeBlinded
+            and cm.boilers[1].grateLamp~=nil and cm.boilers[1].intLamp~=nil and cm.zone4.summitLamp~=nil
+            and cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
+            string.format("actors=%d movers=%d",cm.spawnedActors,cm.lastMovingRoots))
+        -- Bow Eye charges & fires when player is in front of prow; shooting out lens blinds & staggers
+        local bowFront=cm:getDeckPoint(W.v(11000,0,-400))
+        cm.boss.eyeAge=12.0
+        cm:tick(m5Player,bowFront,0.1,true,nil)
+        cm:tick(m5Player,bowFront,0.1,true,nil)
+        check("boss Bow Eye enters charge telegraph with visible ground scorch ring",
+            cm.boss.eyePhase=="charge" and cm.boss.eyeRing.actor~=nil,cm.boss.eyePhase)
+        local hudEye=HUD.format({time=cm.time,course=colStage})
+        check("boss HUD surfaces urgent Bow Eye telegraph alert",
+            hudEye:find("BOW EYE CHARGING",1,true)~=nil,hudEye)
+        cm:hit(m5Player,cm.boss.eyeActor,200,"coil",nil,nil,0.9)
+        check("boss shattering Bow Eye blinds fore beam, clears ring & updates stat",
+            cm.boss.eyeBlinded and cm.stats.bowEyeBlinded==true and cm.boss.eyeRing.actor==nil)
+        -- Great Bell Toll: windup -> contracting deck ring -> airborne dodge grants +35% Overdrive DMG window!
+        F.reset(p,colStage,false)
+        local onDeckPos=cm:getDeckPoint(W.v(3600,1000,360))
+        cm.boss.bellAge=23.0
+        cm:tick(m5Player,onDeckPos,0.1,true,nil)
+        cm:tick(m5Player,onDeckPos,0.1,true,nil)
+        check("boss Great Bell enters windup telegraph with contracting floor warning ring",
+            cm.boss.bellPhase=="windup" and cm.boss.bellRing.actor~=nil,cm.boss.bellPhase)
+        local hudBell=HUD.format({time=cm.time,course=colStage})
+        check("boss HUD surfaces urgent Great Bell airborne warning",
+            hudBell:find("GREAT BELL TOLL",1,true)~=nil,hudBell)
+        -- Advance past 2.4s windup while AIRBORNE (ground=false) -> clean dodge + Overdrive + expanding blast ring!
+        for _=1,25 do cm:tick(m5Player,onDeckPos,0.1,false,nil) end
+        check("boss dodging Great Bell airborne grants +35% Overdrive window & dodge stat",
+            Boss.overdriveMultiplier(cm)>1.3 and (cm.stats.bellDodges or 0)>=1,
+            Boss.overdriveMultiplier(cm))
+        -- Stern Exhaust Turbine Jetwash launches player upward & aft
+        local sternPos=cm:getDeckPoint(W.v(-10600,0,-700))
+        m5Player.CharacterMovement.Velocity=W.v(0,0,0)
+        cm:tick(m5Player,sternPos,0.05,false,nil)
+        check("boss Stern Exhaust Turbine jetwash catapults player upward (>=1600 cm/s)",
+            m5Player.CharacterMovement.Velocity.Z>=1600,m5Player.CharacterMovement.Velocity.Z)
+
+        -- 7. The Scrape (Impervious): it walks the bay, can't be hurt and never attacks.
+        F.reset(p,colStage,false)
+        cm:setImpervious(true)
+        local tools=m5Player.BP_PlayerTools
+        if tools then tools["Current Player Health"]=100 end
+        local part
+        for _,info in pairs(cm.tracked) do
+            if info.hp and info.hp>0 and info.actor and not info.kind then part=info break end
+        end
+        local partHp=part and part.hp
+        local struck=part and cm:hit(m5Player,part.actor,500,"coil",nil,nil,1.0)
+        check("impervious Scrape ignores shots",part~=nil and not struck and part.hp==partHp)
+        check("impervious Scrape ignores slams",cm:onSlam(m5Player,onDeckPos,950,500)==0)
+        cm.boss.eyeAge=12.0
+        cm.boss.bellAge=23.0
+        local hull0=W.copy(cm.loco.hullPos)
+        for _=1,60 do cm:tick(m5Player,bowFront,0.1,true,nil) end
+        for _=1,30 do cm:tick(m5Player,onDeckPos,0.1,true,nil) end
+        check("impervious Scrape never attacks",cm.boss.eyePhase=="idle" and cm.boss.bellPhase=="idle"
+            and (not tools or tools["Current Player Health"]==100),
+            string.format("eye=%s bell=%s hp=%s",tostring(cm.boss.eyePhase),tostring(cm.boss.bellPhase),tostring(tools and tools["Current Player Health"])))
+        local moved=math.sqrt((cm.loco.hullPos.X-hull0.X)^2+(cm.loco.hullPos.Y-hull0.Y)^2)
+        check("impervious Scrape keeps walking",moved>10,moved)
+        local hudTour=HUD.format({time=cm.time,course=colStage})
+        check("impervious HUD names the mode",hudTour:find("THE SCRAPE (IMPERVIOUS)",1,true)~=nil,hudTour)
+        cm:setImpervious(false)
+        check("fighting Scrape banner restored",cm.bannerText:find("BREAK 2 LOCKS",1,true)~=nil)
+        local Tour=require("scrape_impervious")
+        check("impervious layout spawns no crew and reuses the bay",Tour.crew==false and not Tour.crewStart
+            and not Tour.crewTick and Tour.map==Col.map and Tour.build~=Col.build and Tour.impervious==true)
         end)()
     end
 

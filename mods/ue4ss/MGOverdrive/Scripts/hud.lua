@@ -18,11 +18,85 @@ local function cfgTag(name)
     else return "STD" end
 end
 
+local function colossusObjective(m,dm)
+    if not m or not dm then return nil end
+    local pos=m.lastPlayerPos
+    -- 0. Urgent telegraphed boss attacks take priority!
+    local b=m.boss
+    if b then
+        if b.bellPhase=="windup" then
+            return "!! GREAT BELL TOLL INCOMING — JUMP OR GRAPPLE AIRBORNE !!"
+        elseif b.eyePhase=="charge" then
+            return "!! BOW EYE CHARGING — DODGE BEAM OR SHOOT THE LENS !!"
+        end
+    end
+    local odTag=(b and (m.time or 0)<(b.overdriveUntil or 0)) and " [OVERDRIVE +35%]" or ""
+    -- 1. If kneeling, scream the boarding window!
+    if m.boardTime and m.boardTime>0 then
+        return string.format("KNEELING %.0fs — CLIMB KNEE OR GRAPPLE BELLY CHUTES!%s",m.boardTime,odTag)
+    end
+    -- 2. Crown Exposed Finale
+    if dm.crownExposed and dm.crownCore and not dm.crownCore.destroyed then
+        local distStr=""
+        if pos and m.getDeckPoint then
+            local wp=m:getDeckPoint(dm.crownCore.off)
+            local dx,dy,dz=wp.X-pos.X,wp.Y-pos.Y,wp.Z-pos.Z
+            distStr=string.format(" (%dm)",math.floor(math.sqrt(dx*dx+dy*dy+dz*dz)/100+0.5))
+        end
+        return "OBJ: CLIMB SUMMIT & DESTROY CROWN CORE"..distStr.." (SHOOT BELL TO STUN)"..odTag
+    end
+    -- 3. Check whether player is on the hull / inside boilers / on dorsal deck
+    local onHull,q=false,nil
+    if pos and m.getHullFrame then
+        local L=require("colossus_loco")
+        q=L.worldToLocal(pos,m:getHullFrame())
+        onHull=math.abs(q.X)<8500 and math.abs(q.Y)<6800 and q.Z>-6800
+    end
+    if onHull and q then
+        if q.Z<-400 then
+            return "OBJ: ASCEND HOISTS / BOILERS TO DORSAL DECK (BREACH GRATES -> BLOW VALVE)"..odTag
+        end
+        -- On Dorsal Fortress: guide to nearest intact system with exact action & direction!
+        local best,bestDist=nil,math.huge
+        for _,sys in ipairs(dm.systems or {}) do
+            if not sys.destroyed then
+                local dx,dy,dz=sys.off.X-q.X,sys.off.Y-q.Y,sys.off.Z-q.Z
+                local d=math.sqrt(dx*dx+dy*dy+dz*dz)
+                if d<bestDist then best,bestDist=sys,d end
+            end
+        end
+        if best then
+            local act=best.coverOpen and "BLAST CORE"
+                or (best.spec.protect=="rip" and "GRAPPLE-RIP COVER" or "SNAP PIN")
+            local dir=(best.off.X>q.X+800) and "FORE" or ((best.off.X<q.X-800) and "AFT" or "NEAR")
+            local wNote=(m.warden and m.warden.alive) and "  |  IRON WARDEN ACTIVE" or ""
+            return string.format("OBJ: %s (%s, %dm %s)%s%s",
+                string.upper(best.name),act,math.floor(bestDist/100+0.5),dir,wNote,odTag)
+        end
+    end
+    -- 4. On Breakwater coast / bay / legs: check if any leg already has 1/2 locks broken
+    local Loco=require("colossus_loco")
+    for i,pair in ipairs(m.legActors or {}) do
+        local aAlive=pair.ankle and (pair.ankle.hp or 0)>0
+        local kAlive=pair.knee and (pair.knee.hp or 0)>0
+        if aAlive~=kAlive then
+            local id=Loco.LEGS[i] and string.upper(Loco.LEGS[i].id) or ("LEG "..i)
+            local which=aAlive and "ANKLE" or "KNEE"
+            return string.format("OBJ: BREAK %s LOCK ON %s TO KNEEL (1/2)!%s",which,id,odTag)
+        end
+    end
+    return "OBJ: BREAK 2 LOCKS ON A LEG TO KNEEL — OR GRAPPLE BOW GRAB / UNDERBELLY"..odTag
+end
+
 -- Pure status line & optional boss-bar fraction (0..1 or nil to hide bar).
 function HUD.format(s,encStatus)
     if not s then return "",nil end
     local course=s.course
     local m=course and course.machine
+    if m and m.impervious then
+        local banner=(m.bannerText and (m.time or 0)<(m.bannerUntil or 0)) and ("  |  "..m.bannerText) or ""
+        return string.format("THE SCRAPE (IMPERVIOUS)  %s  |  K KNEEL  |  F7 MENU%s",fmtTime(m.time or 0),banner),nil
+    end
     if m and m.dismantle then
         local dm=m.dismantle
         local co=m.collapse
@@ -60,8 +134,17 @@ function HUD.format(s,encStatus)
             wStr=string.format("  |  WARDEN %d%%",math.floor(math.max(0,m.warden.hp or 0)/m.warden.maxHp*100+0.5))
         end
         local integrity=math.max(0,math.min(1,((sysCount-broken)+crownFrac)/math.max(1,sysCount+1)))
-        local line=string.format("COLOSSUS [%s%s]  %s  |  SYS %d/%d [%s]  |  LEGS %d/4  |  %s%s%s",
+        local line=string.format("THE SCRAPE [%s%s]  %s  |  SYS %d/%d [%s]  |  LEGS %d/4  |  %s%s%s",
             tag,mut,fmtTime(m.time),broken,sysCount,table.concat(marks," "),legs,crownStr,wStr,banner)
+        local target=(m.targetText and (m.time or 0)<(m.targetUntil or 0)) and m.targetText or nil
+        local obj=colossusObjective(m,dm)
+        if target and obj then
+            line=line.."\n> "..target.."  |  "..obj
+        elseif target then
+            line=line.."\n> "..target
+        elseif obj then
+            line=line.."\n> "..obj
+        end
         return line,integrity
     end
 

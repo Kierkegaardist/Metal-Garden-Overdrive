@@ -21,6 +21,11 @@ function Z.breachGrate(p,m,b,source,wp)
     end
     hide(b.grate,true)
     enableCol(b.grate,false)
+    -- Reveal the glowing interior pressure valve inside the breached boiler chamber!
+    if b.valve and not b.valveBlown then
+        hide(b.valve,false)
+        enableCol(b.valve,true)
+    end
     local pos=wp or m:getDeckPoint(b.grateOff)
     W.vfx(p,"wallBreak",pos,1.9)
     W.vfx(p,"sparks",pos,1.6)
@@ -28,7 +33,9 @@ function Z.breachGrate(p,m,b,source,wp)
     W.fxAt(p,"impactLarge",pos,0.78,0.90,"boiler_breach_"..b.side)
     W.fxAt(p,"heavyDoor",pos,0.85,0.76,"boiler_door_"..b.side)
     if m.stats then m.stats.shortcutsBreached=(m.stats.shortcutsBreached or 0)+1 end
-    if m.announce then m:announce("BOILER SHORTCUT BREACHED",3.0) end
+    if m.rewardSiphon then m:rewardSiphon(p,15,"boiler_breach") end
+    if m.feedbackHit then m:feedbackHit(p,pos,"BOILER BREACHED — ENTER & BLOW VALVE!",0,120,true) end
+    if m.announce then m:announce("BOILER BREACHED — GO INSIDE & BLOW PRESSURE VALVE!",3.8) end
     print(string.format("[Colossus] interior boiler shortcut breached (%s) via %s\n",b.side==1 and "fore" or "aft",source or "weapon"))
     return true
 end
@@ -43,8 +50,65 @@ function Z.hitGrate(p,m,part,damage,weapon,point,charge)
     local wp=point or m:getDeckPoint(b.grateOff)
     W.vfx(p,"sparks",wp,1.15)
     W.fxAt(p,"ring",wp,1.25,0.65,"boiler_grate_hit_"..b.side)
+    if m.feedbackHit then m:feedbackHit(p,wp,"BOILER GRATE",part.hp,part.maxHp,coilPiercing or part.hp<=0) end
     if part.hp<=0 then
         Z.breachGrate(p,m,b,coilPiercing and "coil" or (weapon or "weapon"),wp)
+    end
+    return coilPiercing
+end
+
+-- Blow the interior boiler pressure valve from inside the ribcage: triggers a massive internal
+-- backdraft that damages the linked dorsal system (Cooling or Drive) and overpressures the updraft!
+function Z.blowValve(p,m,b,source,wp)
+    if not b or b.valveBlown then return false end
+    b.valveBlown=true
+    b.surgeUntil=(m.time or 0)+4.5
+    if b.valveInfo then
+        b.valveInfo.hp=0
+        b.valveInfo.revision=(b.valveInfo.revision or 0)+1
+    end
+    hide(b.valve,true)
+    enableCol(b.valve,false)
+    local pos=wp or m:getDeckPoint(b.valveOff)
+    W.vfx(p,"megaBoom",pos,2.4)
+    W.vfx(p,"steam",pos,3.2)
+    W.vfx(p,"sparks",pos,2.2)
+    W.fxAt(p,"explosion",pos,0.65,0.95,"boiler_valve_boom_"..b.side)
+    W.fxAt(p,"stoneShake",pos,0.72,0.88,"boiler_valve_shake_"..b.side)
+    W.fxAt(p,"foghorn",pos,0.76,0.82,"boiler_valve_horn_"..b.side)
+    L.stagger(m.loco,2.4,-2.2,b.side*2.6)
+    if m.stats then m.stats.valvesBlown=(m.stats.valvesBlown or 0)+1 end
+    if m.rewardSiphon then m:rewardSiphon(p,20,"boiler_valve") end
+    -- Route internal pressure detonation straight into Cooling (fore) or Drive (aft) system!
+    local targetId=(b.side==1) and "cooling" or "drive"
+    local dm=m.dismantle
+    if dm and dm.byId and dm.byId[targetId] and not dm.byId[targetId].destroyed then
+        local Dismantle=require("colossus_dismantle")
+        local sys=dm.byId[targetId]
+        if not sys.coverOpen then Dismantle.openCover(p,m,sys,"boiler_valve") end
+        if sys.coreInfo and sys.coreInfo.hp>0 then
+            Dismantle.hit(p,m,sys.coreInfo,110*((m.damageDealtMult) or 1.0),"boiler_valve",pos,0)
+        end
+    end
+    if m.announce then
+        m:announce("BOILER OVERLOADED FROM INSIDE — UPDRAFT SURGING!",4.0)
+    end
+    print(string.format("[Colossus] interior boiler pressure valve blown (%s) via %s\n",b.side==1 and "fore" or "aft",source or "weapon"))
+    return true
+end
+
+function Z.hitValve(p,m,part,damage,weapon,point,charge)
+    local b=part and part.obj
+    if not b or b.valveBlown or not b.breached then return false end
+    local coilPiercing=weapon=="coil" and (charge or 0)>=0.45
+    part.hp=math.max(0,part.hp-damage*(coilPiercing and 1.5 or 1.0))
+    local wp=point or m:getDeckPoint(b.valveOff)
+    W.vfx(p,"sparks",wp,1.4)
+    W.vfx(p,"steam",wp,1.5)
+    W.fxAt(p,"mechDamage",wp,0.95,0.78,"boiler_valve_hit_"..b.side)
+    if m.feedbackHit then m:feedbackHit(p,wp,"PRESSURE VALVE",part.hp,part.maxHp,coilPiercing or part.hp<=0) end
+    if part.hp<=0 then
+        Z.blowValve(p,m,b,weapon or "weapon",wp)
     end
     return coilPiercing
 end
@@ -53,6 +117,8 @@ function Z.reset(m)
     local hpScale=(m.config and m.config.hpScale) or 1.0
     for _,b in ipairs(m.boilers or {}) do
         b.breached=false
+        b.valveBlown=false
+        b.surgeUntil=0
         b.spokeAt=0
         b.shortSteamAt=0
         if b.grateInfo then
@@ -62,8 +128,19 @@ function Z.reset(m)
         end
         hide(b.grate,false)
         enableCol(b.grate,true)
+        if b.valveInfo then
+            local vHp=math.floor(90*hpScale+0.5)
+            b.valveInfo.hp=vHp
+            b.valveInfo.maxHp=vHp
+            b.valveInfo.ripProgress=0
+        end
+        hide(b.valve,true)
+        enableCol(b.valve,false)
     end
-    if m.stats then m.stats.shortcutsBreached=0 end
+    if m.stats then
+        m.stats.shortcutsBreached=0
+        m.stats.valvesBlown=0
+    end
 end
 
 function Z.build(m,p,keep,fixed,linked)
@@ -78,21 +155,24 @@ function Z.build(m,p,keep,fixed,linked)
             hub=at(-1820,3910,-1630),
             grateOff=at(-2600,3520,-2800),
             shortcutVent=at(-2600,3080,-2860),
+            valveOff=at(-2600,2720,-2320),
             breached=false,
+            valveBlown=false,
+            surgeUntil=0,
             spokeAt=0,
             shortSteamAt=0,
         }
         table.insert(m.boilers,b)
         -- Leave the drop open below the overhead purchase.
         fixed(at(-3290,4400,-3400),v(1020,1790,95),"grate","nave"..tag)
-        fixed(at(-2200,4930,-870),v(820,2200,190),"cementDark","truss"..tag)
-        fixed(at(-2200,4930,-975),v(36,240,14),"amber")
+        fixed(at(-2200,4930,-870),v(640,2140,130),"metalBlack","truss"..tag)
+        fixed(at(-2200,4930,-945),v(36,200,14),"oxide")
         fixed(b.vent,v(1050,1240,100),"grate","vent"..tag)
-        fixed(at(-1100,5100,-3330),v(1100,1290,80),"stripes")
+        fixed(at(-1100,5100,-3330),v(1100,1290,80),"metalAged")
         fixed(at(0,5100,300),v(1080,1330,100),"deck","rim"..tag)
-        fixed(at(-550,5100,300),v(28,1180,48),"stripes")
+        fixed(at(-550,5100,300),v(28,1180,48),"metalBeam")
         for _,k in ipairs({-1,1}) do
-            fixed(at(-1100+k*460,5100,-3205),v(54,1060,16),"stripes")
+            fixed(at(-1100+k*460,5100,-3205),v(54,1060,16),"metalBeam")
             fixed(at(-1100,5100+k*680,-1480),v(105,105,3690),"pipe")
             fixed(at(-1100,5100+k*680,-40),v(142,142,95),"cementDark")
         end
@@ -112,7 +192,8 @@ function Z.build(m,p,keep,fixed,linked)
         else
             b.gear=keep(W.box(p,pos,v(620,660,620),"cementDark",false,false,hr))
         end
-        local lamp=keep(W.lamp(p,L.localToWorld(at(-1910,4530,-1810),hp,hr),true,3400,17500))
+        -- Recessed warm furnace backlight inside turbine cavern silhouetting the spinning iron spokes!
+        local lamp=keep(W.lamp(p,L.localToWorld(at(-1860,3680,-1630),hp,hr),{R=1.0,G=0.38,B=0.06,A=1},4200,24500))
         lamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
         -- M8 Interior Boiler-Core Shortcut: coil-breachable hull grate + internal steam-duct landing
         -- flanking behind the Zone 3 dorsal quay & sniper tower (0 extra moving roots).
@@ -124,8 +205,33 @@ function Z.build(m,p,keep,fixed,linked)
         gInfo.obj=b
         b.grate=grate
         b.grateInfo=gInfo
+        -- Warm amber furnace bleed light right behind the exterior grate so players spot the breachable entrance!
+        local gLamp=keep(W.lamp(p,L.localToWorld(at(-2600,3680,-2800),hp,hr),{R=1.0,G=0.44,B=0.06,A=1},2400,22000))
+        if W.valid(gLamp) and gLamp.K2_AttachToActor then
+            gLamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
+        end
+        b.grateLamp=gLamp
         fixed(at(-2600,3080,-2920),v(1040,760,84),"grate","shortcut_duct"..tag)
         fixed(at(-2600,3080,320),v(960,820,92),"deck","shortcut_exit"..tag)
+        -- Playable Interior Boiler Cavern: staggered mid-shaft catwalk galleries + warm furnace lamp
+        -- so breaching the grate puts the player inside a lit, navigable vertical engine room (0 movers).
+        fixed(at(-2240,2760,-1820),v(480,440,64),"grate","boiler_catwalk_lo"..tag)
+        fixed(at(-2960,2760,-820),v(480,440,64),"grate","boiler_catwalk_hi"..tag)
+        local intLamp=keep(W.lamp(p,L.localToWorld(at(-2600,2820,-1650),hp,hr),{R=1.0,G=0.34,B=0.05,A=1},2600,16500))
+        intLamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
+        b.intLamp=intLamp
+        -- Interior pressurized boiler valve: revealed inside the breached chamber (0 extra movers).
+        local valve=fixed(b.valveOff,v(180,180,260),"beacon","boiler_valve"..tag,nil,true)
+        local vInfo=m.tracked[valve:GetAddress()]
+        vInfo.hp=90
+        vInfo.maxHp=90
+        vInfo.kind="boiler_valve"
+        vInfo.rippable=true
+        vInfo.obj=b
+        b.valve=valve
+        b.valveInfo=vInfo
+        hide(valve,true)
+        enableCol(valve,false)
     end
 end
 
@@ -172,13 +278,85 @@ function Z.tick(m,p,pos,dt,runState)
             if runState then runState.slamWindowUntil=math.max(runState.slamWindowUntil or 0,(runState.time or 0)+1.8) end
         end
 
-        -- Breached interior steam-duct shortcut: rapid vertical ribcage launch behind dorsal defenses.
+        -- Exterior breachable grate tell: periodic escaping steam & sparks before breach!
+        if not b.breached and m.time>=(b.grateFxAt or 0) then
+            b.grateFxAt=m.time+1.4
+            local gWp=m:getDeckPoint(b.grateOff)
+            if W.len(W.add(pos,gWp,-1))<8000 then
+                W.vfx(p,"steam",gWp,1.2)
+                W.vfx(p,"sparks",gWp,0.95)
+            end
+        end
+
+        -- Breached interior boiler cavern: rhythmic cross-jet hazard + vertical updraft chimney.
         if b.breached and b.shortWorld then
             local sd=W.add(q,b.shortcutVent,-1)
+            local surging=m.time<(b.surgeUntil or 0)
+            local ilc=W.valid(b.intLamp) and b.intLamp.PointLightComponent or nil
+            -- Rhythmic horizontal steam cross-jet inside the breached chamber before valve is blown.
+            if not b.valveBlown then
+                local cyc=(m.time+(b.side==1 and 0 or 2.5))%5.5
+                local jetBase=W.add(b.shortcutVent,v(0,-140,720))
+                local jetWp=m:getDeckPoint(jetBase)
+                if cyc>3.0 and cyc<=4.1 then
+                    -- Flash interior lamp bright warning red-orange during the 1.1 s steam jet windup!
+                    if W.valid(ilc) then
+                        local strobe=0.7+0.6*math.sin(m.time*26)
+                        pcall(ilc.SetLightColor,ilc,{R=1.0,G=0.22,B=0.04,A=1},false)
+                        pcall(ilc.SetIntensity,ilc,34000*strobe)
+                    end
+                    if m.time>=(b.jetFxAt or 0) then
+                        b.jetFxAt=m.time+0.28
+                        W.vfx(p,"steam",jetWp,1.35)
+                        W.vfx(p,"sparks",jetWp,1.1)
+                        if W.len(sd)<2600 then W.fxAt(p,"steamValve",jetWp,1.1,0.52,"int_jet_warn_"..b.side) end
+                    end
+                elseif cyc>4.1 then
+                    if W.valid(ilc) then
+                        pcall(ilc.SetLightColor,ilc,{R=1.0,G=0.45,B=0.12,A=1},false)
+                        pcall(ilc.SetIntensity,ilc,46000)
+                    end
+                    if m.time>=(b.jetFxAt or 0) then
+                        b.jetFxAt=m.time+0.22
+                        -- Span 3 horizontal steam bursts across the full shaft width to match the damage volume!
+                        for _,ox in ipairs({-240,0,240}) do
+                            W.vfx(p,"steam",m:getDeckPoint(W.add(jetBase,v(ox,0,0))),2.2)
+                        end
+                        if W.len(sd)<2600 then W.fxAt(p,"hiss",jetWp,0.68,0.65,"int_jet_fire_"..b.side) end
+                    end
+                    if math.abs(sd.X)<420 and math.abs(sd.Y)<360 and sd.Z>520 and sd.Z<1050 and m.time>=(b.jetHitAt or 0) then
+                        b.jetHitAt=m.time+0.6
+                        local tools=p and p.BP_PlayerTools
+                        if tools and (tools["Current Player Health"] or 0)>0 then
+                            local dmg=10*((m.damageTakenMult) or 1.0)
+                            tools["Current Player Health"]=math.max(0,tools["Current Player Health"]-dmg)
+                            if m.stats then m.stats.damageTaken=(m.stats.damageTaken or 0)+dmg end
+                        end
+                        if runState then runState.dip=math.max(runState.dip or 0,1.6) end
+                    end
+                elseif W.valid(ilc) then
+                    pcall(ilc.SetLightColor,ilc,{R=1.0,G=0.34,B=0.05,A=1},false)
+                    pcall(ilc.SetIntensity,ilc,16500)
+                end
+            elseif W.valid(ilc) then
+                -- Supercharged bright white-amber lamp during the 4.5 s updraft surge after valve blow!
+                pcall(ilc.SetLightColor,ilc,surging and {R=1.0,G=0.82,B=0.42,A=1} or {R=1.0,G=0.42,B=0.10,A=1},false)
+                pcall(ilc.SetIntensity,ilc,surging and 58000 or 20000)
+            end
             if m.time>=(b.shortSteamAt or 0) then
-                b.shortSteamAt=m.time+0.55
-                W.vfx(p,"steam",W.add(b.shortWorld,v(0,0,90)),1.8)
-                if W.len(sd)<4200 then W.fxAt(p,"hiss",b.shortWorld,0.92,0.38,"boiler_short_"..b.side) end
+                b.shortSteamAt=m.time+(surging and 0.25 or 0.55)
+                W.vfx(p,"steam",W.add(b.shortWorld,v(0,0,90)),surging and 2.6 or 1.8)
+                if surging then
+                    -- Rising vertical steam column up the chimney so the supercharged updraft is unmistakable!
+                    W.vfx(p,"steam",W.add(b.shortWorld,v(0,0,900)),2.4)
+                    W.vfx(p,"steam",W.add(b.shortWorld,v(0,0,1800)),2.4)
+                end
+                if not b.valveBlown and b.valveOff then
+                    local vWp=m:getDeckPoint(b.valveOff)
+                    W.vfx(p,"sparks",vWp,1.25)
+                    W.vfx(p,"steam",vWp,1.0)
+                end
+                if W.len(sd)<4200 then W.fxAt(p,"hiss",b.shortWorld,surging and 1.1 or 0.92,surging and 0.55 or 0.38,"boiler_short_"..b.side) end
             end
             if sd.Z>30 and sd.Z<3320 and math.abs(sd.X)<460 and math.abs(sd.Y)<360 then
                 local cm=p.CharacterMovement
@@ -187,10 +365,13 @@ function Z.tick(m,p,pos,dt,runState)
                 local gain=math.min(1,dt*4.5)
                 vel.X=vel.X+gain*(flow.X/dt-vel.X)
                 vel.Y=vel.Y+gain*(flow.Y/dt-vel.Y)
-                vel.Z=math.max(vel.Z,1920+flow.Z/dt)
+                vel.Z=math.max(vel.Z,(surging and 2350 or 1920)+flow.Z/dt)
                 cm:SetMovementMode(3,0)
                 cm.Velocity=vel
-                if runState then runState.slamWindowUntil=math.max(runState.slamWindowUntil or 0,(runState.time or 0)+1.8) end
+                if runState then
+                    runState.slamWindowUntil=math.max(runState.slamWindowUntil or 0,(runState.time or 0)+1.8)
+                    runState.dip=math.max(runState.dip or 0,surging and 1.2 or 0.55)
+                end
             end
         end
 

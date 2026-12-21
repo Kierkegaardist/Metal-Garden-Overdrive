@@ -29,10 +29,16 @@ local sys=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
 local BLACK={R=0,G=0,B=0,A=1}
 -- startup -> menu -> travel -> playing -> leaving -> menu
 local phase,generation,menuPawn,active,run="startup"
-local row,arenaRow,spillwayRow,dredgerRow,colossusRow,installed,hooked,arena
+local row,arenaRow,spillwayRow,dredgerRow,colossusRow,tourRow,installed,hooked,arena
 local legacyDredger=false
 local function legacyDredgerEnabled()
     return legacyDredger or (os and os.getenv and os.getenv("MG_LEGACY_DREDGER")=="1")
+end
+-- The public mod is The Scrape alone. The Stack, The Pit and The Breakwater
+-- are playtest maps: MG_PLAYTEST=1 puts their rows back on the menu.
+local playtest=false
+local function playtestEnabled()
+    return playtest or (os and os.getenv and os.getenv("MG_PLAYTEST")=="1")
 end
 local runId=0
 local current -- per-run token handed to main.lua; a new one means a new run
@@ -103,17 +109,19 @@ local function click(ctx)
     local function selected(w) return w and w:IsValid() and w:GetAddress()==id end
     local layout
     if selected(colossusRow) then layout=require("colossus")
+    elseif selected(tourRow) then layout=require("scrape_impervious")
     elseif selected(dredgerRow) then layout=require("dredger")
     elseif selected(spillwayRow) then layout=require("spillway")
     elseif selected(arenaRow) then layout=require("pit")
-    elseif not selected(row) then return end
+    elseif not (row and selected(row)) then return end
     -- Both the UButton event and Call Button Click land here for one press.
     later(0,function() enter(layout) end)
 end
 local function menu(p)
     local m=FindFirstOf("MainMenu_C")
     if not m or not m:IsValid() or not m:IsInViewport() or m["Is a Pause Menu?"] then return end
-    if row and row:IsValid() and row:GetParent():IsValid() and row.Parent:GetAddress()==m:GetAddress() then return end
+    local first=row or colossusRow
+    if first and first:IsValid() and first:GetParent():IsValid() and first.Parent:GetAddress()==m:GetAddress() then return end
     if not m.Widget_MainSelection_160:IsValid() then return end
     if not installed then
         local path="/Game/CustomContent/Player/UI/Widget_MainSelection.Widget_MainSelection_C:"
@@ -121,11 +129,13 @@ local function menu(p)
         RegisterHook(path.."BndEvt__Widget_MainSelection_Button_K2Node_ComponentBoundEvent_2_OnButtonClickedEvent__DelegateSignature",click)
         installed=true
     end
-    row=install(m,p,"The Stack")
-    arenaRow=install(m,p,"The Pit")
-    spillwayRow=install(m,p,"The Breakwater")
+    local tests=playtestEnabled()
+    row=tests and install(m,p,"The Stack") or nil
+    arenaRow=tests and install(m,p,"The Pit") or nil
+    spillwayRow=tests and install(m,p,"The Breakwater") or nil
     dredgerRow=legacyDredgerEnabled() and install(m,p,"The Dredger") or nil
-    colossusRow=install(m,p,"The Colossus")
+    colossusRow=install(m,p,"The Scrape")
+    tourRow=install(m,p,"The Scrape (Impervious)")
 end
 
 local function hookPawn()
@@ -198,5 +208,6 @@ return function(fn)
         enter=enter,
         phase=function() return phase end,
         setLegacyDredger=function(flag) legacyDredger=flag==true end,
+        setPlaytest=function(flag) playtest=flag==true end,
     }
 end

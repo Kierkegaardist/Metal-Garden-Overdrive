@@ -175,7 +175,8 @@ function Crew.deploy(p,st,spawnFn,padName,role)
     if role=="shield" then
         a:SetActorScale3D(v(1.18,1.18,1.18))
         local ep=W.copy(a:K2_GetActorLocation())
-        local shield=W.box(p,add(ep,v(0,75,0)),v(118,20,168),"hullDark",true)
+        local shield=m.spawnTransient and m.spawnTransient("riotShield",add(ep,v(0,75,0)),{Pitch=0,Yaw=yaw+90,Roll=0},v(118,22,168),"hullDark",true)
+            or W.box(p,add(ep,v(0,75,0)),v(118,20,168),"hullDark",true)
         e.shield=shield
         m.shields=m.shields or {}
         m.shields[shield:GetAddress()]=e
@@ -247,7 +248,7 @@ function Crew.tick(p,st,dt,pos,spawnFn,destroyFn)
 
     -- Zone-tailored wake triggers as the player boards & climbs the Colossus.
     local onHull=math.abs(q.X)<8200 and math.abs(q.Y)<6600
-    if not c.z1Spawned and onHull and q.Z>-5600 then
+    if not c.z1Spawned and onHull and q.Z>-6800 then
         c.z1Spawned=true
         Crew.deploy(p,st,spawnFn,"z1_cross_fore","harpooner")
         Crew.deploy(p,st,spawnFn,"z1_cross_aft","harpooner")

@@ -1,3 +1,24 @@
+# Metal Garden Overdrive — v0.6.0 Release Notes (The Scrape)
+
+## What changed
+
+- **The Colossus is now The Scrape, and it's the whole mod.** The main menu shows only **Overdrive The Scrape** and **Overdrive The Scrape (Impervious)**. The Stack, The Pit and The Breakwater were development playtest maps; they're hidden and return with `MG_PLAYTEST=1`. One installer: **Install.cmd** now installs The Scrape's custom package as well.
+- **New: The Scrape (Impervious).** The giant walks its route across Breakwater bay with every fight switched off. No defenders spawn, no attacks fire, nothing on it takes damage and nothing hurts you. The deck cranes sway and the exterior steam vents still launch you. Grapple on, climb, ride it, press **K** to make it kneel.
+- **Boss director and boiler cavern (`colossus_boss.lua`, `colossus_zone2.lua`).** Bow Harbor Eye beam, Great Bell toll with an airborne dodge that grants Overdrive, stern exhaust jetwash, a swinging bow grab, a breachable interior boiler cavern with pressure valves, plus lights, steam and sparks meant as warnings.
+- **Hit feedback, grapple and arm work, and deck dressing** across the Colossus scripts, weapons and HUD.
+
+## Known problems
+
+- **The new boss mechanics are lackluster right now.** Their visual tells don't line up with what actually deals damage: the Eye beam only hurts near its moving endpoint, and the Great Bell draws a shrinking disc that follows you even though the real dodge is to be airborne. The same amber lights and steam mean too many different things. A redesign is planned. Play the Impervious version if you just want to enjoy the giant.
+- No human playtest of this build yet. Subjective audio mix, online Steam achievement behaviour and compatibility with other mods are unverified.
+
+## Checks
+
+- 1,248 offline Lua 5.4 checks (199 + 1,049), 0 failures, including new checks that the Impervious version ignores shots and slams, never starts an attack, never hurts the player and keeps walking.
+- No new live in-game verification run for this release.
+
+---
+
 # Metal Garden Overdrive — v0.5.0 Release Notes (M9 Colossus Boss & Combat Escalation)
 
 ## Highlights

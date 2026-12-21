@@ -432,8 +432,35 @@ do
         return w
     end
     restart(menuPawn)
-    check("four default rows (legacy Dredger gated)",#rows==4 and rows[1]["Main Menu Text"]:ToString()=="Overdrive The Stack" and rows[2]["Main Menu Text"]:ToString()=="Overdrive The Pit" and rows[3]["Main Menu Text"]:ToString()=="Overdrive The Breakwater" and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Colossus")
+    check("public menu shows only The Scrape and its impervious version",#rows==2 and rows[1]["Main Menu Text"]:ToString()=="Overdrive The Scrape" and rows[2]["Main Menu Text"]:ToString()=="Overdrive The Scrape (Impervious)")
     local click=hooks["/Game/CustomContent/Player/UI/Widget_MainSelection.Widget_MainSelection_C:Call Button Click"]
+    queue={}
+    click(param(rows[1]))
+    click(param(rows[1]))
+    flush(1000)
+    restart(campaign)
+    hooks[tickKey](param(campaign),param(0.016))
+    check("The Scrape row routes to colossus",api.phase()=="playing" and selectedLayout==require("colossus"))
+    restart(menuPawn)
+    check("return from The Scrape",#rows==2 and not require("guard").armed())
+    queue={}
+    click(param(rows[2]))
+    flush(1000)
+    restart(campaign)
+    hooks[tickKey](param(campaign),param(0.016))
+    check("impervious row routes to the impervious layout",api.phase()=="playing" and selectedLayout==require("scrape_impervious"))
+    restart(menuPawn)
+    check("return from impervious Scrape",#rows==2 and not require("guard").armed())
+    -- MG_PLAYTEST=1 puts the playtest maps back on a fresh menu build.
+    api.setPlaytest(true)
+    rows={}
+    menu=setmetatable({
+        ["Is a Pause Menu?"]=false,IsInViewport=function() return true end,
+        Widget_MainSelection_160=menu.Widget_MainSelection_160,
+        GetAddress=function() return 43 end,
+    },{__index=actor("MainMenuLevel",43)})
+    restart(menuPawn)
+    check("playtest menu adds three rows",#rows==5 and rows[1]["Main Menu Text"]:ToString()=="Overdrive The Stack" and rows[2]["Main Menu Text"]:ToString()=="Overdrive The Pit" and rows[3]["Main Menu Text"]:ToString()=="Overdrive The Breakwater" and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Scrape" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Scrape (Impervious)")
     for _,i in ipairs({4,3,2,1}) do
         queue={}
         click(param(rows[i]))
@@ -444,7 +471,7 @@ do
         local expected=i==4 and require("colossus") or i==3 and require("spillway") or i==2 and require("pit") or nil
         check("menu routes row "..i,api.phase()=="playing" and selectedLayout==expected)
         restart(menuPawn)
-        check("return from row "..i,#rows==4 and not require("guard").armed())
+        check("return from row "..i,#rows==5 and not require("guard").armed())
     end
     -- Opting into legacy Dredger restores the 5th menu row on a fresh menu build.
     api.setLegacyDredger(true)
@@ -455,7 +482,7 @@ do
         GetAddress=function() return 42 end,
     },{__index=actor("MainMenuLevel",42)})
     restart(menuPawn)
-    check("legacy Dredger opt-in restores five rows",#rows==5 and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Dredger" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Colossus")
+    check("legacy Dredger opt-in restores the Dredger row",#rows==6 and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Dredger" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Scrape")
     queue={}
     click(param(rows[4]))
     flush(1000)
@@ -480,6 +507,35 @@ pawn.CapsuleComponent={IgnoreActorWhenMoving=function() end,GetScaledCapsuleHalf
 W.fx=function() end
 W.sound=function() end
 W.line=function() end
+-- A complete windup/throw can fit inside two slow frames. Sample the
+-- same instants at several render rates, including a mid-flight abort.
+do
+    local A=require("arm")
+    local function run(fps,duration,abort)
+        local state
+        for i=0,math.floor(duration*fps+0.5) do
+            local age=i/fps
+            local released=abort and age>=abort and age-abort or nil
+            local phase,t=A.grapplePhase(age,0.12,released)
+            state=A._simulate(phase,t,1/fps,state,{age=age,flight=0.12,released=released,
+                tension=0.75,swing=true,reel=0.8,stroke=math.max(0,age-0.25)*1.6})
+        end
+        return state
+    end
+    for _,fps in ipairs({30,60,120}) do
+        local cock=run(fps,1/15)
+        local reach=run(fps,1/6)
+        check("draw and extend at "..fps,cock.pos[1]<-4 and reach.pos[1]>10)
+        check("open through launch at "..fps,reach.pos[8]<-8)
+        check("close under load at "..fps,run(fps,1/3).pos[8]>16)
+        check("abort fades fully at "..fps,run(fps,0.5,0.2).w<0.001)
+        for _,t in ipairs({0.1,0.2,0.3,0.5,0.7}) do
+            local a,b=run(fps,t),run(240,t)
+            check("consistent wrist "..fps.." @"..t,near(a.pos[1],b.pos[1],0.65)
+                and near(a.pos[7],b.pos[7],1.6) and near(a.pos[8],b.pos[8],1.6))
+        end
+    end
+end
 require("arm").pose=function() return zero end
 do
     local aim=V(1,0,0)
@@ -511,6 +567,35 @@ do
     G.cast(pawn,state,zero,aim)
     check("dead pawn is not terrain",not state.grip)
     E.member=member
+end
+-- A fast approach should spool at the closing speed. Coasting on a
+-- loose line must leave the character velocity alone, even on static walls.
+do
+    local aim,right=V(1,0,0),V(0,1,0)
+    local state={time=0}
+    W.hit=function() return V(4000,0,0),zero end
+    G.cast(pawn,state,zero,aim)
+    W.hit=function() end
+    local g=state.grip
+    local velocity=V(2550,0,0)
+    state.time=0.6
+    G.tick(pawn,state,1/60,zero,aim,right,zero,velocity,aim,false)
+    check("winch follows fast approach",near(g.intake,2550,1))
+    state.time=0.7
+    g.rope=4600
+    pawn.CharacterMovement.Velocity=velocity
+    G.tick(pawn,state,1/60,zero,aim,right,zero,velocity,aim,false)
+    check("static slack coasts",g.force==0 and pawn.CharacterMovement.Velocity==velocity)
+    local axis=g.cross
+    state.time=0.8
+    G.tick(pawn,state,1/60,zero,aim,V(0,-1,0),zero,velocity,aim,false)
+    check("hook does not flip with view",dot(axis,g.cross)>0.99)
+    G.release(pawn,state)
+    local shape=g.shape
+    G.tick(pawn,state,1/60,zero,aim,right,zero,velocity,aim,false)
+    check("release begins on existing curve",near(shape.sag,g.shape.sag,0.001)
+        and near(shape.sweep,g.shape.sweep,0.001) and near(shape.wave,g.shape.wave,0.001))
+    G.reset(pawn,state)
 end
 -- Moving contacts must never turn slack into a push or pay velocity twice.
 do

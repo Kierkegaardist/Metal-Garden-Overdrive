@@ -96,7 +96,8 @@ local function fan(p,resolve,machine)
             hits[e]=hit
         end
     end
-    local dmgMult=(machine and machine.damageDealtMult) or 1.0
+    local odMult=(machine and machine.boss and (machine.time or 0)<(machine.boss.overdriveUntil or 0)) and (machine.boss.overdriveMult or 1.35) or 1.0
+    local dmgMult=((machine and machine.damageDealtMult) or 1.0)*odMult
     for _,h in pairs(partHits) do
         machine:hit(p,h.actor,11*h.count*dmgMult,"shotgun",h.point,eye,nil,h.comp)
     end
@@ -131,7 +132,8 @@ local function shoot(p,s,resolve,charge,overcharged)
     local finish=add(eye,dir,range)
     local ignore={p}
     local seen={}
-    local dmgMult=(s.machine and s.machine.damageDealtMult) or 1.0
+    local odMult=(s.machine and s.machine.boss and (s.machine.time or 0)<(s.machine.boss.overdriveUntil or 0)) and (s.machine.boss.overdriveMult or 1.35) or 1.0
+    local dmgMult=((s.machine and s.machine.damageDealtMult) or 1.0)*odMult
     local styleMult=(coil and overcharged and (charge or 0)>=0.45) and 1.25 or 1.0
     if styleMult>1 and s.machine and s.machine.stats then
         s.machine.stats.overchargeShots=(s.machine.stats.overchargeShots or 0)+1
@@ -145,6 +147,7 @@ local function shoot(p,s,resolve,charge,overcharged)
         if s.machine then
             local baseDmg=coil and (55+215*charge)*styleMult or 50
             pierced=s.machine:hit(p,actor,baseDmg*dmgMult,coil and "coil" or "revolver",point,eye,charge,comp)
+            if odMult>1.01 then W.vfx(p,"sparks",point,1.6) end
         end
         local e=resolve(actor)
         if not e or seen[e] then

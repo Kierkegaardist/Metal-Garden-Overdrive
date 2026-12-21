@@ -52,9 +52,9 @@ local SPRING = {
     land    = { k = 2100, z = 0.55 },
     recover = { k = 260,  z = 0.85 },
     windup  = { k = 2450, z = 0.82 },
-    throw   = { k = 3300, z = 0.67 },
+    throw   = { k = 2460, z = 0.79 },
     flight  = { k = 670, z = 0.74 },
-    catch   = { k = 1120, z = 0.52 },
+    catch   = { k = 920, z = 0.73 },
     pull    = { k = 590, z = 0.69 },
     release = { k = 690, z = 0.72 },
     restore = { k = 120, z = 0.90 },
@@ -232,26 +232,45 @@ end
 function CURVE.recover(t, _, from)
     return mix(from or POSE.rest, POSE.rest, smooth(t)), 0
 end
-function CURVE.windup(t)
-    -- slow anticipation that accelerates into the loaded pose, small settle-in shiver at the end
-    local k = easeIn(t) * 0.35 + smooth(t) * 0.65
-    return mix(POSE.rest, POSE.cock, k), 0.15 * smooth((t - 0.7) / 0.3)
+-- Sample the entire cast clock inside the spring integrator. A slow frame
+-- can span the windup, launch and follow-through without losing a beat.
+A.wind, A.launch, A.releaseTime = 0.062, 0.132, 0.30
+function A.grapplePhase(age, flight, released)
+    if released then return "release", clamp(released/A.releaseTime,0,1) end
+    if age<A.wind then return "windup",clamp(age/A.wind,0,1) end
+    if age<A.launch then return "throw",(age-A.wind)/(A.launch-A.wind) end
+    local bite=age-A.launch-flight
+    if bite<0 then return "flight",(age-A.launch)/flight end
+    if bite<0.16 then return "catch",bite/0.16 end
+    return "pull",math.min(1,(bite-0.16)/0.38)
+end
+
+function CURVE.windup(t,_,from)
+    local o=mix(from or POSE.rest,POSE.cock,easeOut(t))
+    o[2]=o[2]-2*sin(math.pi*t)
+    o[8]=lerp((from or POSE.rest)[8],19,smooth(t))
+    return o,0
 end
 function CURVE.throw(t)
-    -- first 15% pushes deeper into the cock (load), then a whip with overshoot
-    if t < 0.15 then
-        local c = POSE.cock local k = smooth(t / 0.15) * 0.25
-        return { c[1] - 2 * k, c[2] - 1 * k, c[3] - 1 * k, c[4] + 3 * k, c[5] + 3 * k, c[6] - 3 * k, c[7], c[8] }, 0
-    end
-    return mix(POSE.cock, POSE.reach, easeOutBack((t - 0.15) / 0.85, 1.9)), 0
+    -- Shoulder leads, wrist rolls over last. Sweep outside the weapon.
+    local o=mix(POSE.cock,POSE.reach,smooth(t/0.84))
+    o[2]=o[2]-5*sin(math.pi*t)
+    o[3]=o[3]+3*sin(math.pi*t)
+    o[7]=lerp(-32,24,smooth((t-0.2)/0.8))
+    o[8]=lerp(19,-21,smooth((t-0.38)/0.62))
+    return o,0
 end
 function CURVE.flight(t)
-    local k = easeOut(t)
-    return mix(POSE.reach, POSE.hold, k), 0.10
+    local o=mix(POSE.reach,POSE.hold,smooth(t))
+    o[8]=lerp(-21,13,smooth(t))
+    return o,0.08
 end
-function CURVE.catch(t)
-    -- target eases from the bite back out to the strain brace; the jolt is an impulse (below)
-    return mix(POSE.caught, POSE.strain, smooth(t)), 0.35 + 0.4 * (1 - t)
+function CURVE.catch(t,tension)
+    -- The hook sets, stretches the arm forward, then the elbow folds.
+    local brace=mix(POSE.hold,POSE.caught,0.38+0.62*tension)
+    local o=mix(brace,POSE.strain,smooth((t-0.23)/0.77))
+    o[8]=15+13*tension
+    return o,0.32*tension
 end
 function CURVE.pull(t, tension, _, info)
     local swing=info and info.swing
@@ -275,12 +294,13 @@ function CURVE.pull(t, tension, _, info)
         -3+5*twist,
         3-8*hang-7*pull+6*twist,
         -12+32*twist-23*pull+14*hang-16*scoop,
-        9*tension+6*pull-6*(1-tension) },0.12+0.52*tension
+        10+15*tension+6*pull },0.12+0.52*tension
 end
-function CURVE.release(t,_,from)
-    -- open-hand recoil in the first 35%, then a soft glide home
-    if t < 0.35 then return mix(from or POSE.strain, POSE.letgo, easeOut(t / 0.35)), 0 end
-    return mix(POSE.letgo, POSE.rest, smooth((t - 0.35) / 0.65)), 0
+function CURVE.release(t,tension,from)
+    local recoil=mix(POSE.rest,POSE.letgo,0.48+0.52*tension)
+    recoil[8]=-24
+    if t < 0.35 then return mix(from or POSE.strain, recoil, easeOut(t / 0.35)), 0 end
+    return mix(recoil, POSE.rest, smooth((t - 0.35) / 0.65)), 0
 end
 function CURVE.restore(t) return mix(POSE.letgo, POSE.rest, smooth(t)), 0 end
 
@@ -315,8 +335,7 @@ end
 -- Velocity kicks when a phase begins (deg/s, cm/s): this is what makes it feel heavy.
 local KICK = {
     throw   = { 60, 10, 30, -90, -60, 70 },      -- the whip leaves the shoulder
-    catch   = { -260, 30, -70, 260, 40, -150 },  -- the line bites and yanks the arm back
-    pull    = { 40, 0, -20, -40, 0, 30 },
+    catch   = { 110, 12, 42, -80, -20, 45 },  -- line straightens before the brace
     release = { -90, 20, -40, 160, 70, -90 },    -- tension lets go, arm springs open
     slide   = { -60, -20, -170, -140, -60, 40, -220, 0 },  -- dropped to the floor
     kick    = { 120, 0, 30, 160, -40, 90, 0, -200 },        -- palm slaps the wall
@@ -349,13 +368,15 @@ local function advance(s, phase, t, info)
             s.from = { table.unpack(s.pos) }
             s.fromWeight = s.w
         elseif phase == "windup" then
+            s.from = { table.unpack(s.pos) }
             s.fromWeight = nil
         end
         s.enterW = s.w
         local kick = (phase == "dash" or phase == "brace") and dashKick(info) or KICK[phase]
         if kick then
             local scale = 1
-            if phase == "catch" and info and info.tension then scale = 0.6 + 0.6 * info.tension
+            if phase == "release" then scale = 0.25 + 0.75 * info_(info,"tension",0,1)
+            elseif phase == "catch" and info and info.tension then scale = 0.6 + 0.6 * info.tension
             elseif phase == "land" then scale = 0.4 + 0.8 * (info and tonumber(info.power) or 0.6)
             elseif phase == "slide" then scale = 0.6 + 0.4 * clamp(((info and tonumber(info.speed)) or 900) / 1500, 0, 1) end
             impulse(s, kick, scale)
@@ -493,7 +514,7 @@ local function setup(s,p,m)
     end
     s.digits={}
     for finger,name in ipairs({"index","middle","ring","pinky"}) do
-        for i=1,2 do
+        for i=1,3 do
             local id=FName(name..i.."_l")
             if m:GetBoneIndex(id)>=0 then
                 table.insert(s.digits,{id=id,finger=finger,joint=i,q=quat(c:GetBoneRotationByName(id,1))})
@@ -544,15 +565,16 @@ local function apply(s,cam,phase,t,p,weight)
     pose(a,upper)
     pose(b,lower)
     pose(h,palm)
-    local curl=phase=="windup" and 18*smooth(t) or phase=="throw" and 18-31*smooth(t)
-        or phase=="flight" and -13+29*smooth(t) or phase=="release" and -8 or 16
-    curl=curl+o[8]
+    -- Grip is a spring channel too, including interrupted casts.
+    local curl=o[8]+(GRAPPLE[phase] and 0 or 16)
     -- Component-space rotations are cumulative along each finger.
     -- The outer fingers close first, the index stays long through release.
     local axis=unit(s.across)
+    local grip=GRAPPLE[phase] and math.max(0,curl) or 0
     for _,bone in ipairs(s.digits) do
-        local bendScale=(0.76+0.09*bone.finger)*(bone.joint==2 and 1.34 or 1)
-        local angle=rad(clamp(curl*bendScale+1.6*(bone.finger-2.5),-48,62))*0.5
+        local bendScale=(0.76+0.09*bone.finger)*(bone.joint==1 and 1 or 1.34)
+        local closure=grip*(bone.joint==1 and 0.65 or bone.joint==2 and 2.1 or 2.85)
+        local angle=rad(clamp(curl*bendScale+closure+1.6*(bone.finger-2.5),-48,130))*0.5
         local k=sin(angle)
         pose(bone,qmul(palm,{x=axis.X*k,y=axis.Y*k,z=axis.Z*k,w=cos(angle)}))
     end
@@ -563,7 +585,13 @@ local function apply(s,cam,phase,t,p,weight)
     end
     local hand=c:GetBoneLocationByName(h.id,0)
     local finger=c:GetBoneLocationByName(FName("middle1_l"),0)
-    return add(hand,add(finger,hand,-1),0.8)
+    -- First-person materials use a narrower projection than world geometry.
+    -- Match the apparent knuckle position while retaining the depth of the grip.
+    local knuckle=add(hand,add(finger,hand,-1),0.9)
+    local ray=add(knuckle,eye,-1)
+    local fwd=rotate(view,vec(1,0,0))
+    local projection=math.tan(rad(clamp(cam:GetFOVAngle(),30,145)*0.5))/math.tan(rad(37.5))
+    return add(knuckle,add(ray,fwd,-dot(ray,fwd)),projection-1)
 end
 
 -- Camera turn rate -> lag offsets, so a flick of the view drags the heavy arm behind it.
@@ -619,20 +647,21 @@ end
 
 -- ---------------------------------------------------------------- public
 -- Spring target for this frame, without engine objects (also used by the test hook).
-local function target(s, phase, t, info, dt, cam)
+local function target(s, phase, t, info, sp, sy, ap, ay)
     local tension = clamp(info and tonumber(info.tension) or (phase == "pull" and 0.6 or 0), 0, 1)
     local goal, shake = CURVE[phase](t, tension, s.from, info)
     goal = { table.unpack(goal) }
     for i = #goal + 1, N do goal[i] = 0 end
-    if cam then
-        local sp, sy = sway(s, cam, dt)
+    if sp then
         local heavy = (phase == "pull" or phase == "catch") and 1.4 or (phase == "slide" and 0.6 or 1)
         goal[4] = goal[4] + sp * heavy
         goal[5] = goal[5] + sy * heavy
         goal[2] = goal[2] + sy * 0.25 * heavy
         goal[3] = goal[3] + sp * 0.2 * heavy
         if (phase == "flight" or phase == "catch" or phase == "pull") and info and info.dir then
-            local ap, ay = aimAt(cam, info.dir)
+            goal[2] = goal[2] + ay*0.24
+            goal[3] = goal[3] + ap*0.20
+            goal[7] = goal[7] + ay*0.72
             goal[4] = goal[4] + ap
             goal[5] = goal[5] + ay
         end
@@ -649,6 +678,43 @@ local function target(s, phase, t, info, dt, cam)
     return goal
 end
 
+-- Read engine transforms once, even when a hitch spans several poses.
+local LINE_CHANNELS={"stroke","bank","side","reel","tension"}
+local function animate(s,phase,t,dt,info,cam,aiming)
+    local sp,sy,ap,ay
+    if cam then
+        sp,sy=sway(s,cam,dt)
+        ap,ay=aimAt(cam,info and info.dir)
+    end
+    local timed=info and info.flight and info.age
+    if timed then dt=math.min(dt,info.released or info.age) end
+    local n=timed and math.max(1,math.ceil(dt*240)) or 1
+    local h=dt/n
+    local prev=timed and s.lastGrip
+    local sample=info
+    if prev and info.age>prev.age then
+        sample={swing=info.swing,enemy=info.enemy,dir=info.dir}
+    end
+    s.lastGrip=timed and info or nil
+    for i=1,n do
+        if sample~=info then
+            for _,key in ipairs(LINE_CHANNELS) do
+                sample[key]=lerp(prev[key] or 0,info[key] or 0,i/n)
+            end
+        end
+        if timed then
+            local back=(n-i)*h
+            phase,t=A.grapplePhase(info.age-back,info.flight,info.released and info.released-back)
+        end
+        s.time=s.time+h
+        advance(s,phase,t,sample)
+        step(s,target(s,phase,t,sample,sp,sy,ap,ay),SPRING[phase],h)
+        local goal,scripted=weightTarget(s,phase,t,aiming)
+        blendWeight(s,goal,scripted,h)
+    end
+    return s.w
+end
+
 -- Drive the left arm. phase: a grapple phase (windup .. release) or a movement
 -- gesture (dash, kick, vault, land, recover; sustained slide and carve; brace and
 -- shove are older names for dash and kick). info is optional per phase:
@@ -661,11 +727,7 @@ function A.pose(p, phase, t, dt, info)
     t = clamp(tonumber(t) or 0, 0, 1)
     if not CURVE[phase] then return nil end
     local s = S[p] if not s then s = newState() S[p] = s end
-    s.time = s.time + dt
-    advance(s, phase, t, info)
     local cam = getCam(p)
-    step(s, target(s, phase, t, info, dt, cam), SPRING[phase], dt)
-
     -- Native weapon animation has priority: reloads and weapon switches always,
     -- ADS for movement gestures. The arm fades back in from zero afterwards.
     local tools=p.BP_PlayerTools
@@ -676,13 +738,13 @@ function A.pose(p, phase, t, dt, info)
         s.weapon=weapon
         aiming=tools["Is Aiming?"]==true
         if tools["Is Reloading?"] or s.time<(s.switchEnd or 0) then
+            s.time=s.time+dt
             if s.copy then restoreBase(s) end
             s.w,s.enterW,s.fromWeight=0,0,0
             return nil
         end
     end
-    local goal,scripted=weightTarget(s,phase,t,aiming)
-    local weight=blendWeight(s,goal,scripted,dt)
+    local weight=animate(s,phase,t,dt,info,cam,aiming)
     if aiming and not GRAPPLE[phase] and weight<0.03 then
         if s.copy then restoreBase(s) end
         s.w,s.enterW=0,0
@@ -723,11 +785,7 @@ end
 -- Test hook: run the spring and weight model with no engine objects.
 function A._simulate(phase, t, dt, s, info, aiming)
     s = s or newState()
-    s.time = s.time + dt
-    advance(s, phase, t, info)
-    step(s, target(s, phase, t, info, dt), SPRING[phase], dt)
-    local goal, scripted = weightTarget(s, phase, t, aiming)
-    blendWeight(s, goal, scripted, dt)
+    animate(s,phase,t,dt,info,nil,aiming)
     return s
 end
 A._POSE = POSE

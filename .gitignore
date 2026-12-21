@@ -8,8 +8,6 @@
 /docs/*
 !/docs/trailer.gif
 !/Install.cmd
-!/Install-With-Lift.cmd
-!/Install-With-Colossus.cmd
 !/Lift/
 /Lift/*
 !/Lift/MGOverdriveLift_P.pak

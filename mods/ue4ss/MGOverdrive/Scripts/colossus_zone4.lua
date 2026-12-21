@@ -82,7 +82,7 @@ function Z.build(m,p,keep,fixed)
         -- Rails stop short of the pad so the top flight lands unobstructed.
         local rx,rlen=(s*3000+edge)/2,math.abs(s*3000-edge)
         for _,k in ipairs({-1,1}) do
-            put(v(rx,by+k*280,sTop+55),v(rlen,40,110),"iron","z4_rail"..suffix..k)
+            put(v(rx,by+k*280,sTop+55),v(rlen,40,110),"metalBlack","z4_rail"..suffix..k)
         end
         -- Sculpted brutalist Metal-Garden Citadel Bell Tower superstructure (1 hero BP per side,
         -- replacing 15 raw cube-frame pillars/lintels; switchback interior remains 100% clear).
@@ -102,7 +102,7 @@ function Z.build(m,p,keep,fixed)
     -- Summit brutalist concrete belfry deck over the Crown, crowned by the sculpted
     -- gothic-industrial SummitBelfry hero mesh (coffered skirt, 4 flying-buttress piers,
     -- octagonal cast-iron lantern ring, and soaring mausoleum spire).
-    zone.summit=slab(put,S.x,S.y,sTop,S.sx,S.sy,"cement","summit")
+    zone.summit=slab(put,S.x,S.y,sTop,S.sx,S.sy,"cementLight","summit")
     if m.spawnPart then
         local hp,hr=m:getHullFrame()
         local bOff=v(S.x,S.y,sTop)
@@ -111,7 +111,21 @@ function Z.build(m,p,keep,fixed)
         m:attachToHull(zone.spire,bOff,nil)
         zone.count=zone.count+1
     end
-    lamp(v(S.x,S.y,sTop+1350),5600,14000)
+    zone.summitLamp=lamp(v(S.x,S.y,sTop+1350),5600,14000)
+
+    -- Interactive Summit Great Bell hit volume aligned with the hanging bronze bell clapper
+    -- inside SummitBelfry (hidden so sculpted bronze bell stays pure; 0 extra movers).
+    local bellTarget=put(v(S.x,S.y,sTop+1450),v(460,460,380),"iron","summit_bell",nil,true)
+    if W.valid(bellTarget) then
+        if bellTarget.SetActorHiddenInGame then bellTarget:SetActorHiddenInGame(true) end
+        local bInfo=m.tracked[bellTarget:GetAddress()]
+        if bInfo then
+            bInfo.kind="summit_bell"
+            bInfo.hp=1
+            bInfo.maxHp=1
+        end
+        zone.summitBell=bellTarget
+    end
 
     assert(zone.count<=Z.BUDGET,"Zone 4 over actor budget: "..zone.count)
     m.zone4=zone

@@ -41,9 +41,10 @@ function Z.build(m,p,keep,fixed,linked)
         local suffix=s==1 and "_fore" or "_aft"
         local route={}
         zone.routes[s]=route
-        local function base(name,size,mat,lift)
+        local function base(name,size,mat,lift,meshKey)
             local pos,rot=frame({side=s,lift=lift},0,hp,hr)
-            local a=keep(W.box(p,pos,size,mat,true,false,rot))
+            local a=(meshKey and m.spawnPart) and m.spawnPart(meshKey,pos,rot,size,mat,true)
+                or keep(W.box(p,pos,size,mat,true,false,rot))
             m:registerActor(a,name..suffix,false)
             local part=m.tracked[a:GetAddress()]
             part.side,part.lift,part.z=s,lift,pos.Z
@@ -51,8 +52,8 @@ function Z.build(m,p,keep,fixed,linked)
             route[name]=part
             return a,pos,rot
         end
-        local bridge,bp,br=base("bridge",v(6000,760,90),"grate",false)
-        local lift,lp,lr=base("hoist",v(1160,1040,90),"deck",true)
+        local bridge,bp,br=base("bridge",v(6000,760,90),"grate",false,"bridgeMesh")
+        local lift,lp,lr=base("hoist",v(1160,1040,90),"deck",true,"hoistMesh")
         -- Transverse transfers clear the bell's sweep. Opposite each car a
         -- stepped outer landing leads back up to the leg galleries.
         route.cross=fixed(v(s*2190,0,-4050),v(1330,3510,90),"deck","cross"..suffix)
@@ -61,39 +62,45 @@ function Z.build(m,p,keep,fixed,linked)
         -- boiler door. Keep the keel gap alongside the cross open for casts.
         fixed(v(-s*2520,s*1910,-3725),v(1460,640,86),"grate","incline"..suffix,{Pitch=-s*26.565})
         fixed(v(-s*3400,s*1910,-3400),v(520,780,95),"deck","turn"..suffix)
-        fixed(v(-s*3290,s*3370,-2160),v(116,116,2480),"iron")
-        fixed(v(-s*3290,s*2910,-3450),v(1080,1270,65),"stripes")
-        fixed(v(-s*3290,s*2278,-3400),v(220,18,16),"amber")
-        -- Diegetic underbelly ascent chevrons guiding players from suspended bridges onto both boiler switchbacks.
-        fixed(v(-s*1920,s*1910,-3940),v(260,24,18),"amber")
-        fixed(v(-s*2960,s*1910,-3560),v(24,220,18),"amber")
-        -- Recessed chevrons and furnace strips mark the crossovers from below.
+        fixed(v(-s*3290,s*3370,-2160),v(110,110,2480),"metalBeam",nil,nil,true)
+        fixed(v(-s*3290,s*2910,-3455),v(1080,1270,84),"cementDark")
+        fixed(v(-s*3290,s*2278,-3400),v(160,18,14),"oxide")
+        -- Subtle industrial route markers guiding players from suspended bridges onto both boiler switchbacks.
+        fixed(v(-s*1920,s*1910,-3940),v(220,24,16),"oxide")
+        fixed(v(-s*2960,s*1910,-3560),v(24,180,16),"oxide")
+        -- Clean cylindrical steel suspension hangers & concrete underside cradle anchoring cross & exit decks to keel.
         for _,k in ipairs({-1,1}) do
-            fixed(v(s*2190,k*915,-4110),v(870,205,105),"stripes")
-            fixed(v(s*2190+s*670,k*915,-4110),v(18,120,24),"amber")
+            fixed(v(s*2190,k*1580,-3410),v(120,120,1290),"metalBeam",nil,nil,true)
+            fixed(v(s*2190,k*915,-4110),v(870,220,120),"metalBlack")
+            fixed(v(s*2190+s*670,k*915,-4110),v(18,120,20),"oxide")
         end
-        -- Bottom-entry ore trough. The inboard lip meets the low stop.
-        local ramp,rp,rr=fixed(v(s*5340,s*1900,-5810),v(2280,1080,94),"deck","chute"..suffix,{Pitch=-s*13})
-        route.chute=ramp
-        for _,k in ipairs({-1,1}) do
-            linked(ramp,rp,rr,v(0,k*500,140),v(2280,80,265),"iron","coaming"..suffix..k)
-            fixed(v(s*5940,s*1900+k*500,-4260),v(44,44,3380),"iron")
-            linked(bridge,bp,br,v(0,k*363,-43),v(6000,45,135),"iron")
-            linked(lift,lp,lr,v(0,k*475,1890),v(24,24,3800),"cable")
-            linked(lift,lp,lr,v(k*565,0,0),v(32,1010,95),"stripes")
-            for _,x in ipairs({-2340,2340}) do
-                linked(bridge,bp,br,v(x,k*350,870),v(18,18,1740),"cable")
+        fixed(v(s*2190,0,-4155),v(1280,3440,145),"cementDark")
+        fixed(v(-s*3290,s*2440,-2780),v(110,110,1260),"metalBeam",nil,nil,true)
+        -- Sculpted beveled steel-and-concrete bottom-entry ore chute (replaces raw stretched coaming planks & sticks!).
+        local cOff=v(s*5340,s*1900,-5810)
+        local cTilt={Pitch=-s*13,Yaw=0,Roll=0}
+        local ramp
+        if m.spawnPart then
+            local cp=L.localToWorld(cOff,hp,hr)
+            local cr=L.composeRot(hr,cTilt)
+            ramp=m.spawnPart("oreChute",cp,cr,v(2280,1080,94),"deck",true)
+            m:attachToHull(ramp,cOff,cTilt)
+            m:registerActor(ramp,"chute"..suffix,true,cOff,cTilt)
+        else
+            local rp,rr
+            ramp,rp,rr=fixed(cOff,v(2280,1080,94),"deck","chute"..suffix,cTilt)
+            for _,k in ipairs({-1,1}) do
+                linked(ramp,rp,rr,v(0,k*500,140),v(2280,86,275),"metalBlack","coaming"..suffix..k)
             end
         end
-        linked(ramp,rp,rr,v(s*1138,0,0),v(18,220,24),"amber")
-        linked(lift,lp,lr,v(0,s*522,0),v(220,16,20),"amber")
+        route.chute=ramp
         -- Fore and aft service stirrups swing with the full 3D bell transform.
         local hinge=m:toWorld(m.loco.bellHinge)
         local stirrup,sp,sr=linked(m.bellActor,hinge,m.loco.bellRot,v(s*1080,0,-1960),
             v(740,1060,90),"grate","stirrup"..suffix)
         route.stirrup=stirrup
-        linked(stirrup,sp,sr,v(s*370,0,0),v(18,240,20),"amber")
-        local light=keep(W.lamp(p,L.localToWorld(v(s*2480,0,-3150),hp,hr),s==1,3200,34000))
+        linked(stirrup,sp,sr,v(s*370,0,0),v(18,180,18),"oxide")
+        local light=keep(W.lamp(p,L.localToWorld(v(s*2480,0,-3150),hp,hr),{R=1.0,G=0.34,B=0.04,A=1},3200,14500))
         light:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
     end
     zone.bridge,zone.hoist=zone.routes[1].bridge,zone.routes[1].hoist

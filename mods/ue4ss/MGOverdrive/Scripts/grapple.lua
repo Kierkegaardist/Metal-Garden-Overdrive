@@ -2,7 +2,7 @@ local W,M,A=require("world"),require("motion"),require("arm")
 local E=require("encounters")
 local G={}
 local v,add=W.v,W.add
-local WIND,CAST,RELEASE=0.058,0.112,0.235
+local CAST,RELEASE=A.launch,A.releaseTime
 local function clamp(x) return math.max(0,math.min(1,x)) end
 local function blend(x,target,dt,rate)
     return (x or 0)+(target-(x or 0))*(1-math.exp(-dt*rate))
@@ -120,10 +120,30 @@ function G.release(p,s)
     if g.resume then g.resume() g.resume=nil end
     g.release=s.time
     g.from=g.tip
+    g.returnShape=g.shape
     if g.latched then
         local load=g.load or 0
         s.lag=add(s.lag or v(0,0,0),v(1.6*(g.side or 0),-2.4,1.3),load)
         s.slamWindowUntil=math.max(s.slamWindowUntil or 0,(s.time or 0)+1.65)
+        -- Kinetic Slingshot Boost off hero Colossus moving/aerial mounts (bow grab, keel bell, perches, cranes).
+        local role=g.mountRole
+        if role and load>0.2 and (role=="grab_mount" or role=="bell" or role:find("^z3perch") or role:find("^z3cranebeam") or role:find("^stirrup")) then
+            local cm=p and p.CharacterMovement
+            if cm and cm.Velocity then
+                local vel=W.copy(cm.Velocity)
+                local dir=W.unit(add(g.anchor,p:K2_GetActorLocation(),-1))
+                vel=add(vel,dir,320*load)
+                vel.Z=math.max(vel.Z+260*load,620)
+                cm:SetMovementMode(3,0)
+                cm.Velocity=vel
+                local pp=p.K2_GetActorLocation and p:K2_GetActorLocation() or nil
+                if pp then
+                    W.vfx(p,"steam",pp,1.5)
+                    W.vfx(p,"sparks",pp,1.2)
+                end
+                W.fx(p,"skim",1.28,0.48,"col_slingshot",0.35)
+            end
+        end
     end
     g.latched=false
 end
@@ -175,7 +195,19 @@ end
 local function cable(p,g,a,b,slack,right,wave,sweep,open)
     local d=add(b,a,-1)
     local dir=W.unit(d)
-    local axis=W.unit(add(right,dir,-M.dot(dir,right)))
+    -- Transport the hook orientation along the cable. Camera yaw must
+    -- never spin the prongs or reverse the bow at the side of a swing.
+    local ref=g.cross or right
+    local axis=add(ref,dir,-M.dot(dir,ref))
+    if W.len(axis)<0.05 then
+        ref=math.abs(dir.Z)<0.85 and v(0,0,1) or v(1,0,0)
+        axis=add(ref,dir,-M.dot(dir,ref))
+    end
+    axis=W.unit(axis)
+    g.cross=axis
+    g.shape={sag=slack,wave=wave,sweep=sweep,open=open}
+    local size=clamp(W.len(d)/31)
+    local down=add(v(0,0,-1),dir,dir.Z)
     local prev=a
     local function segment(i,x,y,width,mat)
         g.parts[i]=g.parts[i] or {}
@@ -185,15 +217,15 @@ local function cable(p,g,a,b,slack,right,wave,sweep,open)
         local u=i/8
         local arc=4*u*(1-u)
         local q=add(a,d,u)
-        q.Z=q.Z-slack*arc
+        q=add(q,down,slack*arc)
         q=add(q,axis,arc*sweep*math.sin(5.2*u-wave))
-        segment(i,prev,q,1.2,"amber")
+        segment(i,prev,q,0.82,"amber")
         prev=q
     end
-    segment(9,add(b,dir,-31),b,5,"brace")
+    segment(9,add(b,dir,-31*size),b,5*size,"brace")
     for i=10,11 do
-        local tine=add(add(b,dir,-22+10*open),axis,(i==10 and -1 or 1)*(4+10*open))
-        segment(i,b,tine,3,"brace")
+        local tine=add(add(b,dir,(-22+10*open)*size),axis,(i==10 and -1 or 1)*(4+10*open)*size)
+        segment(i,b,tine,3*size,"brace")
     end
 end
 function G.contact(prev,delta)
@@ -254,21 +286,15 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
     g.reel=blend(g.reel or intent,intent,dt,10)
     local swing=not g.enemy
     local bite=catch>=0 and math.exp(-catch*12) or 0
-    local phase,u
-    if g.release then
-        phase,u="release",(s.time-g.release)/RELEASE
-        if u>=1 then G.reset(p,s) return end
-    elseif age<WIND then phase,u="windup",age/WIND
-    elseif age<CAST then phase,u="throw",(age-WIND)/(CAST-WIND)
-    elseif catch<0 then phase,u="flight",(age-CAST)/g.flight
-    elseif catch<0.125 then phase,u="catch",catch/0.125
-    else phase,u="pull",math.min(1,(catch-0.125)/0.38) end
+    local released=g.release and s.time-g.release
+    if released and released>=RELEASE then G.reset(p,s) return end
+    local phase,u=A.grapplePhase(age,g.flight,released)
     if not g.release and catch>=0 then
         local hit=0.48+0.52*clamp(-along/1700+dist/6400)
         g.load=blend(g.load,math.max(bite*hit,g.force or 0),dt,21)
         -- The hand takes a stroke per length of line, slowing down with it.
-        local rate=swing and math.max(1200*g.reel,along) or math.max(0,along)
-        g.stroke=g.stroke+dt*math.min(2.7,rate/880)
+        local rate=swing and (g.intake or 0) or math.max(0,along)
+        g.stroke=g.stroke+math.min(dt,catch)*math.min(2.3,rate/1050)
     end
     local fallback=add(add(add(eye,aim,48),right,-21),v(0,0,-15))
     local hand
@@ -276,7 +302,7 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         -- A dash, kick or vault took the arm mid-release: the line follows that hand.
         hand=A.hand(g.player) or fallback
     else
-        hand=A.pose(g.player,phase,u,dt,{dir=delta,enemy=g.enemy,swing=swing,reel=g.reel,
+        hand=A.pose(g.player,phase,u,dt,{dir=delta,age=age,flight=g.flight,released=released,enemy=g.enemy,swing=swing,reel=g.reel,
             tension=g.load,bank=g.bank,side=g.side,stroke=g.stroke}) or fallback
     end
     if g.release then
@@ -284,12 +310,15 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
             local f=u/0.7
             local tip=add(g.from,add(hand,g.from,-1),f*f*(3-2*f))
             local bow=math.min(1,W.len(add(tip,hand,-1))/350)*math.sin(math.pi*f)
-            tip=add(tip,right,-bow*38)
-            cable(p,g,hand,tip,bow*65,right,-f*8,bow*52,1-f)
+            local old=g.returnShape
+            local fade=(1-f)^3
+            tip=add(tip,g.cross or right,-bow*38)
+            cable(p,g,hand,tip,old.sag*fade+bow*65,right,old.wave-f*8,
+                old.sweep*fade+bow*52,old.open*(1-f))
         elseif #g.parts>0 then clear(g) end
         return
     end
-    if age>=WIND and not g.thrown then
+    if age>=CAST and not g.thrown then
         g.thrown=true
         if s.time>=(s.castAudio or 0) then
             W.fx(p,"skim",1.08,0.17)
@@ -297,24 +326,35 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         end
     end
     local seated=add(hand,aim,19)
+    local last=g.seated
+    g.seated=seated
     if age<CAST then
         g.tip=seated
         cable(p,g,hand,seated,1,right,0,0,0)
         return
     end
-    g.origin=g.origin or seated
+    -- Interpolate the actual launch point between palm samples.
+    if not g.origin then
+        g.origin=last and add(seated,add(last,seated,-1),clamp((age-CAST)/math.max(dt,0.001))) or seated
+        g.throwRight=right
+    end
     local f=clamp((age-CAST)/g.flight)
     local arc=4*f*(1-f)*math.min(1,dist/1100)
     g.tip=add(g.origin,add(g.anchor,g.origin,-1),f*(1.3-0.3*f))
-    g.tip=add(g.tip,right,-32*arc)
+    g.tip=add(g.tip,g.throwRight,-32*arc)
     g.tip.Z=g.tip.Z+42*arc
     local slack=swing and g.rope and math.max(0,g.rope-dist) or 0
-    local sag=math.min(135,math.sqrt(slack*dist*0.36))
+    -- Let the belly fall under gravity and straighten faster under load.
+    local sag=math.min(155,math.sqrt(slack*dist*0.36))
+    g.sag=blend(g.sag,sag,dt,sag>(g.sag or 0) and 9 or 24)
     local snap=catch<0 and f or math.exp(-catch*26)
-    local bow=math.min(1,dist/900)
-    local sweep=bow*(48*snap+14*g.bank*(1-g.load)+sag*0.32)
-    cable(p,g,hand,g.tip,sag+bow*(72*snap+6*(1-g.load)),right,
-        catch<0 and f*5 or 5+catch*32,sweep,clamp(f*1.6))
+    local bow=math.min(1,dist/900,W.len(add(g.tip,hand,-1))/320)
+    -- Only the launch pulse travels. Once seated, loose line trails the
+    -- lateral motion instead of oscillating continuously at a fixed rate.
+    local sweep=bow*(48*snap+(14+g.sag*0.30)*g.bank*(1-g.load))
+    local wave=catch<0 and f*5 or 5+1.6*(1-math.exp(-catch*20))
+    cable(p,g,hand,g.tip,g.sag+bow*(72*snap+6*(1-g.load)),right,
+        wave,sweep,clamp(f*1.6))
     if catch<0 then return end
     if not g.latched then
         g.latched=true
@@ -437,11 +477,16 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         local motor=g.reel*g.reel*(3-2*g.reel)
         if g.mount then motor=motor*clamp((dist-190)/260) end
         local slack=math.max(0,g.rope-dist)
-        local reel=math.min((1350+slack*8)*motor,math.max(0,g.rope-180)/step)
+        -- Match a fast closing player without dragging a free swing.
+        -- The clutch winds up under power and disengages as the sight turns.
+        local spool=math.min(3000,math.max(1350,along)+slack*8)
+        local engage=clamp(load/0.095)
+        local reel=math.min(spool*motor*engage,math.max(0,g.rope-180)/step)
+        g.intake=reel
         g.rope=g.rope-reel*step
-        -- A slack moving cable exerts no force until the winch takes it up.
+        -- A slack cable exerts no force until the winch takes it up.
         -- In particular, never cap a free fall in the anchor's frame.
-        if baseVelocity and g.rope>dist+W.len(vel)*step then
+        if g.rope>dist+W.len(vel)*step then
             g.force=0
             return
         end

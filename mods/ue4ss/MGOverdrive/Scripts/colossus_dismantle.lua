@@ -225,6 +225,13 @@ function D.exposeCrown(p,m)
     return true
 end
 
+local SYSTEM_EFFECTS={
+    tracking="FORE SEARCHLIGHT BLINDED!",
+    cooling="STEAM PURGE RUPTURED!",
+    hoist="AFT REINFORCEMENTS CUT!",
+    drive="TITAN STRIDE CRIPPLED!",
+}
+
 function D.destroySystem(p,m,sys,source)
     local dm=m.dismantle
     if not dm or not sys or sys.destroyed then return false end
@@ -250,8 +257,11 @@ function D.destroySystem(p,m,sys,source)
     W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.68,0.82,"sys_bell_"..sys.id)
     L.stagger(m.loco,2.0,(sys.spec.listPitch or 0)*1.6,(sys.spec.listRoll or 0)*1.6)
     updateHullDamageState(m)
+    if m.rewardSiphon then m:rewardSiphon(p,25,"sys_"..sys.id) end
+    if m.feedbackHit then m:feedbackHit(p,wp,string.upper(sys.name).." DESTROYED!",0,sys.maxHp,true) end
     if m.announce then
-        m:announce(string.format("%s DESTROYED (%d/%d)",string.upper(sys.name),dm.broken,#dm.systems),3.5)
+        local fxText=SYSTEM_EFFECTS[sys.id] or ""
+        m:announce(string.format("%s DOWN (%d/%d) — %s",string.upper(sys.name),dm.broken,#dm.systems,fxText),4.0)
     end
     print(string.format("[Colossus] system destroyed (%d/4): %s (%s) via %s\n",
         dm.broken,sys.id,sys.name,source or "weapon"))
@@ -274,8 +284,11 @@ function D.hit(p,m,part,damage,weapon,point,charge)
         local wp=point or m:getDeckPoint(sys.spec.pinOff)
         W.vfx(p,"sparks",wp,1.1)
         W.fxAt(p,"ring",wp,1.35,0.68,"pin_hit_"..sys.id)
+        if m.feedbackHit then m:feedbackHit(p,wp,string.upper(sys.id).." PIN",part.hp,part.maxHp,part.hp==0) end
         if part.hp==0 then
             D.openCover(p,m,sys,"pin")
+            if m.rewardSiphon then m:rewardSiphon(p,12,"pin_"..sys.id) end
+            if m.announce then m:announce(string.upper(sys.name).." EXPOSED — DESTROY CORE!",3.0) end
         end
         return coilPiercing
     elseif part.kind=="sys_cover" then
@@ -288,13 +301,22 @@ function D.hit(p,m,part,damage,weapon,point,charge)
             W.vfx(p,"sparks",wp,1.2)
             W.fxAt(p,"blast",wp,1.1,0.65,"cover_pierce_"..sys.id)
             if m.stats then m.stats.pierceHits=(m.stats.pierceHits or 0)+1 end
-            if part.hp==0 then D.openCover(p,m,sys,"coil") end
+            if m.feedbackHit then m:feedbackHit(p,wp,string.upper(sys.id).." COVER PIERCED",part.hp,part.maxHp,true) end
+            if part.hp==0 then
+                D.openCover(p,m,sys,"coil")
+                if m.rewardSiphon then m:rewardSiphon(p,12,"cover_"..sys.id) end
+            end
             return true
         end
         part.hp=math.max(0,part.hp-damage*0.45)
         W.vfx(p,"sparks",wp,0.75)
         W.fxAt(p,"ring",wp,1.5,0.48,"cover_clang_"..sys.id)
-        if part.hp==0 then D.openCover(p,m,sys,weapon) end
+        local hint=sys.spec.protect=="rip" and " (GRAPPLE-RIP!)" or " (SNAP PIN!)"
+        if m.feedbackHit then m:feedbackHit(p,wp,string.upper(sys.id).." COVER"..hint,part.hp,part.maxHp,false) end
+        if part.hp==0 then
+            D.openCover(p,m,sys,weapon)
+            if m.rewardSiphon then m:rewardSiphon(p,12,"cover_"..sys.id) end
+        end
         return false
     elseif part.kind=="sys_core" then
         local sys=part.obj
@@ -304,6 +326,7 @@ function D.hit(p,m,part,damage,weapon,point,charge)
         local wp=point or m:getDeckPoint(sys.off)
         W.vfx(p,"mechDmg",wp,1.2)
         W.fxAt(p,"mechDamage",wp,0.92,0.72,"core_hit_"..sys.id)
+        if m.feedbackHit then m:feedbackHit(p,wp,string.upper(sys.name).." CORE",sys.hp,sys.maxHp,coilPiercing or sys.hp<=0) end
         if sys.hp<=0 then
             D.destroySystem(p,m,sys,weapon)
         end
@@ -316,6 +339,7 @@ function D.hit(p,m,part,damage,weapon,point,charge)
         local wp=point or m:getDeckPoint(core.off)
         W.vfx(p,"mechDmg",wp,1.5)
         W.fxAt(p,"mechDamage",wp,0.75,0.85,"crown_hit")
+        if m.feedbackHit then m:feedbackHit(p,wp,"CROWN CORE",core.hp,core.maxHp,coilPiercing or core.hp<=0) end
         if core.hp<=0 then
             core.destroyed=true
             dm.crownDestroyed=true
@@ -338,15 +362,38 @@ function D.hit(p,m,part,damage,weapon,point,charge)
     return false
 end
 
--- Returns a grapple pull callback for rippable system armor covers and leg crust caps.
+-- Emit live grapple-strain sparks, creaking metallic tension audio & HUD rip progress.
+local function ripPulse(p,m,info,wp,progress,targetTime,label)
+    local u=math.max(0,math.min(1,progress/math.max(0.01,targetTime)))
+    local now=m.time or 0
+    if now>=(info.ripFxAt or 0) then
+        info.ripFxAt=now+0.16
+        if wp then
+            W.vfx(p,"sparks",wp,0.9+0.6*u)
+            W.fxAt(p,"creak",wp,1.05+0.45*u,0.52,"rip_strain_"..(info.role or "part"))
+        end
+        W.fx(p,"ring",0.95+0.75*u,0.26,"rip_tick",0.12)
+        if m.lastRunState then m.lastRunState.dip=math.max(m.lastRunState.dip or 0,0.45+0.6*u) end
+    end
+    if m.feedbackHit then
+        m.targetText=string.format("RIPPING %s %d%%",label,math.floor(u*100+0.5))
+        m.targetUntil=now+0.6
+    end
+end
+
+-- Returns a grapple pull callback for rippable system armor covers, fuel canisters, boiler valves & leg locks.
 function D.pullCallback(m,info)
     if not info then return nil end
     if info.kind=="sys_cover" and info.rippable and info.obj and not info.obj.coverOpen then
         local sys=info.obj
         return function(p,dt,load,reel)
             sys.ripProgress=(sys.ripProgress or 0)+dt*(reel and reel>0 and 1.35 or 1.0)
+            local wp=m:getDeckPoint(sys.spec.coverOff)
+            ripPulse(p,m,info,wp,sys.ripProgress,D.RIP_TIME,string.upper(sys.id).." COVER")
             if sys.ripProgress>=D.RIP_TIME then
                 D.openCover(p,m,sys,"grapple")
+                if m.rewardSiphon then m:rewardSiphon(p,15,"rip_"..sys.id) end
+                if m.announce then m:announce(string.upper(sys.name).." COVER RIPPED — BLAST CORE!",3.2) end
                 return true
             end
             return false
@@ -357,9 +404,24 @@ function D.pullCallback(m,info)
         local ord=info.obj
         return function(p,dt,load,reel)
             info.ripProgress=(info.ripProgress or 0)+dt*(reel and reel>0 and 1.5 or 1.0)
+            ripPulse(p,m,info,m:getDeckPoint(ord.off),info.ripProgress,0.22,"FUEL CANISTER")
             if info.ripProgress>=0.22 then
                 local Hazards=require("colossus_hazards")
                 Hazards.detonateOrdnance(p,m,ord,"grapple")
+                return true
+            end
+            return false
+        end
+    end
+    -- Interior boiler pressure valve: grapple-rip or shoot inside a breached boiler duct!
+    if info.kind=="boiler_valve" and info.obj and not info.obj.valveBlown then
+        local b=info.obj
+        return function(p,dt,load,reel)
+            info.ripProgress=(info.ripProgress or 0)+dt*(reel and reel>0 and 1.4 or 1.0)
+            ripPulse(p,m,info,m:getDeckPoint(b.valveOff),info.ripProgress,0.50,"BOILER VALVE")
+            if info.ripProgress>=0.50 then
+                local Boilers=require("colossus_zone2")
+                Boilers.blowValve(p,m,b,"grapple")
                 return true
             end
             return false
@@ -369,6 +431,8 @@ function D.pullCallback(m,info)
     if not info.kind and info.hp and info.hp>0 and info.shell then
         return function(p,dt,load,reel)
             info.ripProgress=(info.ripProgress or 0)+dt*(reel and reel>0 and 1.35 or 1.0)
+            local wp=W.valid(info.actor) and info.actor.K2_GetActorLocation and info.actor:K2_GetActorLocation() or nil
+            ripPulse(p,m,info,wp,info.ripProgress,D.RIP_TIME,"LEG LOCK")
             if info.ripProgress>=D.RIP_TIME then
                 if m.stats then m.stats.coversRipped=(m.stats.coversRipped or 0)+1 end
                 m:hit(p,info.actor,info.hp+10,"grapple")
@@ -384,11 +448,18 @@ function D.tick(m,p,dt)
     local dm=m.dismantle
     if not dm or dt<=0 then return end
     for _,sys in ipairs(dm.systems) do
-        if sys.destroyed and m.time>=(sys.vfxAt or 0) then
-            sys.vfxAt=m.time+1.35
-            local wp=m:getDeckPoint(sys.off)
-            W.vfx(p,"smoke",add(wp,v(0,0,80)),2.0)
-            W.vfx(p,"sparks",add(wp,v(0,0,40)),1.2)
+        if sys.destroyed then
+            if m.time>=(sys.vfxAt or 0) then
+                sys.vfxAt=m.time+1.35
+                local wp=m:getDeckPoint(sys.off)
+                W.vfx(p,"smoke",add(wp,v(0,0,80)),2.0)
+                W.vfx(p,"sparks",add(wp,v(0,0,40)),1.2)
+            end
+        elseif m.stage=="hunt" and m.time>=(sys.flareAt or 0) then
+            -- Diegetic spark beacon on intact fortress systems so players can spot them in fog!
+            sys.flareAt=m.time+(sys.coverOpen and 1.15 or 2.2)
+            local off=sys.coverOpen and sys.off or (sys.spec.pinOff or sys.spec.coverOff)
+            W.vfx(p,"sparks",add(m:getDeckPoint(off),v(0,0,60)),sys.coverOpen and 1.35 or 0.95)
         end
     end
     if dm.crownExposed and not dm.crownDestroyed and dm.crownCore and m.time>=(dm.crownCore.vfxAt or 0) then

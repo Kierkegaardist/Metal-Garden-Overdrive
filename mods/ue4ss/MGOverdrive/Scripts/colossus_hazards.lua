@@ -35,6 +35,7 @@ local function aimRot(from,to)
 end
 
 local function hurtPlayer(p,m,pos,source,amount,impulse,kind)
+    if m and m.impervious then return false end
     local tools=p and p.BP_PlayerTools
     if not tools or (tools["Current Player Health"] or 0)<=0 then return false end
     local scaled=amount*((m and m.damageTakenMult) or 1.0)
@@ -208,9 +209,18 @@ function H.build(m,p,keep,fixed)
         plates={},
         ordnance={},
         flaks={},
-        smokestacks={v(-872,-1302,8150),v(-872,1302,7600)},
+        smokestacks={
+            {off=v(-1828, 1701,9860),scale=8.2},
+            {off=v(-2164,-2898,9065),scale=7.4},
+        },
+        sternVents={
+            v(-9250,-1240,-760),
+            v(-9250,    0,-580),
+            v(-9250, 1240,-760),
+        },
         ribs={v(4000,-3200,-900),v(4000,3200,-900),v(0,-3200,-900),v(0,3200,-900)},
         smokeAt=0,
+        sternAt=0.35,
         emberAt=0,
         spotted=false,
         actorCount=0,
@@ -230,7 +240,7 @@ function H.build(m,p,keep,fixed)
         -- 1. Giant Sweeping Crane / Dredge Arm mounted on Zone 3 crane gantry (offset clear of walkway).
         local pivotOff=at(3850,1700,2250)
         local pivotWp=L.localToWorld(pivotOff,hp,hr)
-        local boom=countActor(keep(W.box(p,pivotWp,v(1550,180,180),"oxide",true,false,hr)))
+        local boom=countActor(keep(W.box(p,pivotWp,v(1550,180,180),"rust5",true,false,hr)))
         m:registerActor(boom,"crane_arm"..tag,false)
         local beaconOff=at(3850,1700,2560)
         local beacon=countActor(fixed(beaconOff,v(140,140,140),"beacon"))
@@ -244,9 +254,15 @@ function H.build(m,p,keep,fixed)
         -- 2. Suspended Fortress Cargo Pod + Shootable Retaining Pin + Crackable Hull Armor Plate.
         local startOff=at(3800,1400,1450)
         local landOff=at(3800,1400,490)
-        local cargoActor=countActor(fixed(startOff,v(480,480,320),"rust3","cargo"..tag))
-        local pinOff=at(3800,1400,1740)
-        local pinActor=countActor(fixed(pinOff,v(140,140,160),"amber","cargo_pin"..tag))
+        local cargoWp=L.localToWorld(startOff,hp,hr)
+        local cargoActor=countActor(W.mesh and keep(W.mesh(p,"cargoPod",cargoWp,v(1.15,1.15,1.15),hr,true))
+            or fixed(startOff,v(460,460,320),"metalPatina","cargo"..tag))
+        if W.mesh and W.valid(cargoActor) then
+            if cargoActor.K2_AttachToActor then cargoActor:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false) end
+            m:registerActor(cargoActor,"cargo"..tag,true,startOff)
+        end
+        local pinOff=at(3800,1400,1680)
+        local pinActor=countActor(fixed(pinOff,v(110,110,120),"oxide","cargo_pin"..tag))
         local pinInfo=m.tracked[pinActor:GetAddress()]
         pinInfo.hp=35
         pinInfo.maxHp=35
@@ -295,7 +311,7 @@ function H.build(m,p,keep,fixed)
         if W.valid(spot) and spot.SpotLightComponent and spot.SpotLightComponent.SetVolumetricScatteringIntensity then
             pcall(spot.SpotLightComponent.SetVolumetricScatteringIntensity,spot.SpotLightComponent,4.2)
         end
-        local hood=countActor(fixed(hubOff,v(260,260,220),"iron"))
+        local hood=countActor(fixed(hubOff,v(260,260,220),"metalBlack"))
         hz.searchlights[#hz.searchlights+1]={
             id="search"..tag,side=s,hubOff=hubOff,light=spot,hood=hood,
             beam={},target=L.localToWorld(at(3800,400,400),hp,hr),
@@ -353,6 +369,8 @@ function H.reset(m)
     if not hz then return end
     hz.spotted=false
     hz.smokeAt=0
+    hz.smokeSeeded=false
+    hz.sternAt=0.35
     hz.emberAt=0
     for _,f in ipairs(hz.flaks) do
         W.destroy(f.beam and f.beam.rope)
@@ -514,7 +532,7 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
             if pos and m.time>=(sl.checkAt or 0) then
                 sl.checkAt=m.time+(trackDown and 0.36 or 0.22)
                 local d=len(add(pos,hub,-1))
-                sl.los=d<14000 and not W.hit(p,hub,pos)
+                sl.los=d<24000 and not W.hit(p,hub,pos)
             end
             local desired
             if sl.los and pos then
@@ -692,11 +710,29 @@ end
 
 local function tickAtmosphere(m,p,dt)
     local hz=m.hazards
-    -- Rising smoke columns from the twin Crown Cathedral smokestacks.
+    -- Dramatic rising dark smoke plumes from the triple soaring Crown Cathedral smokestacks.
+    -- Seed stacked puffs on first tick so full billowing columns are immediately visible from beach spawn!
     if m.time>=(hz.smokeAt or 0) then
-        hz.smokeAt=m.time+1.15
-        for _,off in ipairs(hz.smokestacks) do
-            W.vfx(p,"smoke",m:getDeckPoint(off),5.6)
+        local firstBurst=not hz.smokeSeeded
+        hz.smokeSeeded=true
+        hz.smokeAt=m.time+0.68
+        for _,st in ipairs(hz.smokestacks) do
+            local off=st.off or st
+            local sc=st.scale or 6.5
+            local wp=m:getDeckPoint(off)
+            W.vfx(p,"smoke",wp,sc)
+            W.vfx(p,"steam",add(wp,v(0,0,460)),sc*0.58)
+            if firstBurst then
+                W.vfx(p,"smoke",add(wp,v(0,0,780)),sc*1.12)
+                W.vfx(p,"smoke",add(wp,v(0,0,1520)),sc*1.22)
+            end
+        end
+    end
+    -- Rhythmic pressurized steam venting from the 3 lathe-sculpted Stern reactor exhaust cones.
+    if hz.sternVents and m.time>=(hz.sternAt or 0) then
+        hz.sternAt=m.time+1.10
+        for _,off in ipairs(hz.sternVents) do
+            W.vfx(p,"steam",m:getDeckPoint(off),3.4)
         end
     end
     -- Subtle furnace ember sparks drifting from the louvered hull ribs.
@@ -756,6 +792,15 @@ function H.tick(m,p,pos,dt,runState)
     tickSearchlightsAndFlak(m,p,pos,dt*power,runState)
     tickPurges(m,p,pos,q,dt*power)
     tickCargoAndPlates(m,p,pos,dt,runState)
+    tickAtmosphere(m,p,dt)
+end
+
+-- Impervious mode: keep the cranes swaying and the deck atmosphere alive,
+-- with no crane swings at the player, searchlights, flak, purges or falling cargo.
+function H.tickScenery(m,p,pos,dt)
+    if not m.hazards or dt<=0 then return end
+    -- No player position: the cranes never see you, so they only idle-sway.
+    tickCranes(m,p,nil,nil,dt)
     tickAtmosphere(m,p,dt)
 end
 

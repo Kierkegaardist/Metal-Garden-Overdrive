@@ -19,7 +19,7 @@ local L=require("colossus_loco")
 local v=W.v
 local Z={}
 
-Z.budget=104
+Z.budget=136
 Z.landings={fore=v(3300,0,1452.5),aft=v(-3300,0,1452.5)}
 
 local T1,T2=350,800
@@ -86,23 +86,23 @@ function Z.build(m,p,keep,fixed)
         -- 1. Gangway off the Zone 2 rim (y 4435..5765, top 350) onto the quay.
         route.gangway=put(0,3792,300,v(760,1285,100),"grate","z3gangway")
         for _,k in ipairs({-1,1}) do
-            put(k*360,3792,410,v(36,1285,120),"iron")
+            put(k*360,3792,410,v(36,1285,120),"metalBlack")
         end
         put(0,3792,352,v(42,1200,8),"stripes")
 
-        -- 2. Lower tier: outboard quay and the crane yard, brutalist poured-cement monoliths.
-        route.quay=plinth(-380,4900,2200,3150,T1,"cement","z3quay")
-        route.yard=plinth(2760,4900,-800,2200,T1,"cement","z3yard")
+        -- 2. Lower tier: outboard quay and the crane yard, crisp Breakwater concrete monoliths.
+        route.quay=plinth(-380,4900,2200,3150,T1,"cementLight","z3quay")
+        route.yard=plinth(2760,4900,-800,2200,T1,"cementLight","z3yard")
         put(3830,2200,T1+4,v(2140,90,10),"stripes")
 
         -- 3. Ruin terrace, reached by a broad outboard cement ramp off the yard.
-        route.rampart=ramp(2760,T1,4300,T2,-1950,2300,800,"cement","z3ramp")
+        route.rampart=ramp(2760,T1,4300,T2,-1950,2300,800,"cementLight","z3ramp")
         route.ruins=plinth(4300,6300,-3100,-800,T2,"cementMoss","z3ruins")
         put(5300,-860,T2+5,v(2000,110,12),"stripes")
-        -- Ruins: weathered mossy concrete parapet, leaning stub, fallen column, heaved slab.
-        put(5300,-2980,T2+350,v(1600,180,700),"cementMoss","z3ruinwall")
-        put(6080,-1900,T2+240,v(170,700,480),"cementMoss","z3ruinstub",{Pitch=10})
-        put(5000,-1800,T2+118,v(1200,240,240),"iron","z3column",{Pitch=6})
+        -- Ruins: clean weathered Breakwater concrete parapet, leaning stub, fallen column, heaved slab.
+        put(5300,-2980,T2+350,v(1600,180,700),"cement","z3ruinwall")
+        put(6080,-1900,T2+240,v(170,700,480),"cement","z3ruinstub",{Pitch=10})
+        put(5000,-1800,T2+118,v(1200,240,240),"metalBlack","z3column",{Pitch=6})
         put(5800,-2350,T2+70,v(600,600,140),"cementDark","z3rubble",{Pitch=-12})
 
         -- 4. Crown approach: elevated grate ramp from the ruin terrace to the
@@ -112,50 +112,101 @@ function Z.build(m,p,keep,fixed)
         local mid=(T2+LAND_TOP)/2
         put(4750,-25,mid+4,v(2230,48,10),"stripes",nil,{Pitch=-math.deg(math.atan((LAND_TOP-T2)/2100))})
 
-        -- 5. Landing for the Crown switchback.
+        -- 5. Landing for the Crown switchback + sculpted Breakwater concrete portal pier & under-deck Warren trusses.
         local landing,lpos=put(3300,0,LAND_Z,v(800,1500,LAND_T),"grate","terrace")
         route.landing=landing
         zone.landings[s]={actor=landing,pos=lpos,role="terrace"..suffix,offset=at(3300,0,LAND_Z)}
-        for _,k in ipairs({-1,1}) do
-            put(3000,k*650,(T1+LAND_Z-LAND_T/2)/2,v(120,120,LAND_Z-LAND_T/2-T1),"iron","z3landpier"..(k>0 and "a" or "b"))
+        if m.spawnPart then
+            local fOff=at(3300,0,T1)
+            local fRot=s==-1 and {Pitch=0,Yaw=180,Roll=0} or nil
+            local fWp=L.localToWorld(fOff,hp,hr)
+            local fWr=fRot and L.composeRot(hr,fRot) or hr
+            local tf=m.spawnPart("terraceFrame",fWp,fWr,v(800,1500,1100),"cement",false)
+            m:attachToHull(tf,fOff,fRot)
+            count=count+1
+        else
+            for _,k in ipairs({-1,1}) do
+                put(3000,k*650,(T1+LAND_Z-LAND_T/2)/2,v(120,120,LAND_Z-LAND_T/2-T1),"metalBlack","z3landpier"..(k>0 and "a" or "b"))
+            end
         end
         put(2920,0,LAND_TOP+5,v(34,260,12),"amber")
 
-        -- 6. Crane yard: iron gantry, hook block, ore crates for cover.
-        for _,x in ipairs({3000,4700}) do
-            put(x,1700,(T1+2270)/2,v(180,180,2270-T1),"iron","z3cranelegs"..x)
+        -- 6. Crane yard: sculpted overhead shipyard crane gantry (replaces 8 raw stretched Cube primitives!).
+        if m.spawnPart then
+            local cgOff=at(3850,1700,T1)
+            local cgRot=s==-1 and {Pitch=0,Yaw=180,Roll=0} or nil
+            local cgWp=L.localToWorld(cgOff,hp,hr)
+            local cgWr=cgRot and L.composeRot(hr,cgRot) or hr
+            route.crane=m.spawnPart("craneGantry",cgWp,cgWr,v(2040,280,160),"metalPatina",true)
+            m:attachToHull(route.crane,cgOff,cgRot)
+            m:registerActor(route.crane,"z3cranebeam"..suffix,true,cgOff,cgRot)
+            count=count+1
+        else
+            for _,x in ipairs({3000,4700}) do
+                put(x,1700,(T1+2270)/2,v(220,220,2270-T1),"metalAged","z3cranelegs"..x)
+                put(x,1700,T1+140,v(380,380,280),"cementRust")
+            end
+            route.crane=put(3850,1700,2330,v(2040,280,160),"metalPatina","z3cranebeam")
+            put(3800,1550,2420,v(340,560,140),"metalAged")
+            put(3800,1400,1970,v(26,26,800),"cable")
+            put(3800,1400,1800,v(220,220,120),"metalBlack","z3hook")
         end
-        route.crane=put(3850,1700,2330,v(1900,240,120),"rust1","z3cranebeam")
-        put(3300,1700,2450,v(320,300,120),"iron")
-        put(3800,1700,2080,v(20,20,380),"cable")
-        put(3800,1700,1830,v(260,260,200),"iron","z3hook")
-        put(3300,1300,T1+150,v(500,300,300),"rust3","z3crateA")
-        put(3300,1300,T1+450,v(380,260,300),"rust1","z3crateB")
-        put(4400,200,T1+150,v(500,300,300),"rust3","z3crateC")
+        -- Grounded authentic Metal Garden industrial pods keeping open Iron Warden courtyard spacious & clear!
+        prop("cargoPod",3220,1520,T1,v(0.88,0.88,0.88),{Yaw=12})
+        prop("ventBase",4460,220,T1,v(0.95,0.95,0.95),{Yaw=-90})
+        prop("pump",3120,-620,T1,v(0.85,0.85,0.85),{Yaw=90})
 
-        -- 7. Brutalist concrete sniper tower on the quay's inboard end.
-        put(4500,2700,(T1+2650)/2,v(460,460,2650-T1),"cement","z3tower")
-        route.nest=put(4500,2700,2700,v(860,860,100),"grate","z3nest")
-        put(4500,3100,2830,v(860,60,160),"cementMoss","z3parapet")
-        put(4500,2700,2630,v(520,520,36),"cementDark")
+        -- 7. Sculpted octagonal Breakwater concrete sniper watchtower (replaces 5 raw Cube primitives!).
+        if m.spawnPart then
+            local twOff=at(4500,2700,T1)
+            local twRot=s==-1 and {Pitch=0,Yaw=180,Roll=0} or nil
+            local twWp=L.localToWorld(twOff,hp,hr)
+            local twWr=twRot and L.composeRot(hr,twRot) or hr
+            route.nest=m.spawnPart("sniperTower",twWp,twWr,v(860,860,100),"grate",true)
+            m:attachToHull(route.nest,twOff,twRot)
+            m:registerActor(route.nest,"z3nest"..suffix,true,twOff,twRot)
+            count=count+1
+        else
+            put(4500,2700,(T1+2650)/2,v(520,520,2650-T1),"cementLight","z3tower")
+            put(4500,2700,T1+180,v(760,760,360),"cementRust")
+            route.nest=put(4500,2700,2700,v(860,860,100),"grate","z3nest")
+            put(4500,3100,2830,v(860,60,160),"cementMoss","z3parapet")
+            put(4500,2700,2560,v(680,680,180),"cementDark")
+        end
 
         -- 8. Grapple perch on the quay, linked by cables to nest, crane and landing.
-        put(3200,2950,1000,v(160,160,1300),"iron","z3pylon")
+        put(3200,2950,1000,v(160,160,1300),"metalAged","z3pylon")
         route.perch=put(3200,2950,1690,v(400,400,80),"deck","z3perch")
-        put(3200,2950,1734,v(160,26,8),"amber")
+        put(3200,2950,1734,v(140,24,8),"oxide")
         cable(v(3200,2950,1720),v(4500,2700,2740))
         cable(v(4500,2250,2700),v(4700,1700,2390))
         cable(v(3000,1700,2270),v(3000,750,LAND_TOP+20))
 
-        -- 9. Authentic Metal Garden industrial prop dressing (non-solid, native hull attachment).
+        -- 9. Authentic Metal Garden industrial & overgrown coastal fortress dressing (non-solid, native hull attachment).
         prop("pipeComplex",4250,2700,1150,v(0.36,0.36,1.05))
         prop("beaconMesh",4820,2980,2780,v(2.4,2.4,2.2))
         prop("chimney",6020,-2680,T2,v(2.4,2.4,2.4))
+        prop("chimney2",2950,2850,T1,v(1.8,1.8,1.9),{Yaw=90})
         prop("engine",4450,820,T1,v(0.46,0.42,0.62),{Yaw=90})
         prop("antenna",4500,3050,2820,v(0.85,0.85,0.85))
         prop("ventBase",3250,2550,T1,v(0.85,0.85,0.85))
+        prop("bunkerVent",4860,2650,T1+60,v(0.75,0.75,0.75),{Yaw=180})
+        prop("bunkerWires",4180,2700,T1+30,v(0.45,0.45,0.45),{Yaw=90})
         prop("mechaEngine",5350,-2520,T2,v(0.55,0.55,0.55),{Yaw=180})
-        prop("cargoPod",3850,1220,T1,v(0.75,0.75,0.75),{Yaw=18})
+        prop("cargoPod",4560,1520,T1,v(0.75,0.75,0.75),{Yaw=18})
+        -- Authentic Metal Garden industrial framing (overhead crane work-light hood, yard safety fence & ruin arch!).
+        prop("lightHood",3850,1650,2220,v(1.8,1.8,1.8),{Yaw=0})
+        prop("bunkerFence",4760, 950,T1,v(1.15,1.15,1.15),{Yaw=90})
+        prop("oldArch",5300,-2920,T2,v(0.85,0.85,0.85),{Yaw=0})
+        -- Overgrown coastal cypress trees, shrubs & grounded ivy on the ruined dorsal ramparts!
+        prop("cypress5",5850,-2720,T2-40,v(2.6,2.6,2.8),{Yaw=35})
+        prop("shrub1",  4720,-2820,T2-20,v(2.4,2.4,2.0),{Yaw=110})
+        prop("ivy1",5300,-2880,T2+180,v(1.6,1.6,1.8),{Yaw=0})
+        prop("ivy3",6020,-1900,T2+120,v(1.5,1.5,1.7),{Yaw=90})
+        prop("ivy5",4500,3130,2280,v(1.5,1.5,1.7),{Yaw=0})
+        prop("ivy1",2200,3360, -140,v(1.8,1.8,2.0),{Yaw=180})
+        prop("moss1",5100,-2600,T2+20,v(2.0,2.0,1.5),{Yaw=45})
+        prop("moss1",4600,2950,T1+20,v(1.8,1.8,1.3),{Yaw=120})
 
         -- 10. Light: one sodium work lamp over the landing, a tower beacon.
         lamp(3300,0,2200,true,3800,15500)

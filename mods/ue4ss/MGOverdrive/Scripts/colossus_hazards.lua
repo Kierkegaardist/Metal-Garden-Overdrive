@@ -83,6 +83,24 @@ function H.strikeDefenders(p,m,center,radius,height,dmg,push,source)
     return hits
 end
 
+-- When the solid plate fails, two torn halves spring apart. Their
+-- permanent curl stays below step height and does not catch the capsule.
+local function setSplit(pl,age)
+    local u=clamp(age/.23)
+    local load=1-(1-u)^3
+    local ring=math.sin(age*17)*math.exp(-5.4*age)
+    for _,leaf in ipairs(pl.leaves) do
+        local k=leaf.side
+        local angle=(k>0 and 3.8 or 2.4)*load+9*ring
+        local rise=180*math.sin(math.rad(angle))
+        local c=leaf.actor.StaticMeshComponent
+        if c and c.K2_SetRelativeLocation then
+            c:K2_SetRelativeLocation(add(pl.off,v(k*(188+23*load+17*ring),0,4+rise)),false,{},true)
+            c:K2_SetRelativeRotation({Pitch=-k*angle,Yaw=0,Roll=0},false,{},true)
+        end
+    end
+end
+
 -- Crack a hull armor plate (from dropped cargo, baited crane/steam blast, or heavy fire).
 function H.crackPlate(p,m,plate,source,wp)
     if not plate or plate.cracked then return false end
@@ -91,6 +109,9 @@ function H.crackPlate(p,m,plate,source,wp)
     hide(plate.actor,true)
     enableCol(plate.actor,false)
     hide(plate.vent,false)
+    plate.splitAt=m.time
+    setSplit(plate,0)
+    for _,leaf in ipairs(plate.leaves) do hide(leaf.actor,false) end
     if plate.info then plate.info.hp=0 plate.info.revision=(plate.info.revision or 0)+1 end
     local pos=wp or m:getDeckPoint(plate.off)
     W.vfx(p,"wallBreak",pos,1.8)
@@ -169,7 +190,7 @@ function H.dropCargo(p,m,cargo,source)
     end
     hide(cargo.pin,true)
     enableCol(cargo.pin,false)
-    local wp=m:getDeckPoint(cargo.startOff)
+    local wp=m:getDeckPoint(cargo.pinOff)
     W.vfx(p,"sparks",wp,1.4)
     W.fxAt(p,"ring",wp,1.2,0.72,"cargo_pin_"..cargo.id)
     W.fxAt(p,"creak",wp,0.75,0.78,"cargo_drop_"..cargo.id)
@@ -238,9 +259,10 @@ function H.build(m,p,keep,fixed)
         local function at(x,y,z) return v(s*x,s*y,z) end
 
         -- 1. Giant Sweeping Crane / Dredge Arm mounted on Zone 3 crane gantry (offset clear of walkway).
-        local pivotOff=at(3850,1700,2250)
+        local pivotOff=at(3850,1870,1920)
         local pivotWp=L.localToWorld(pivotOff,hp,hr)
-        local boom=countActor(keep(W.box(p,pivotWp,v(1550,180,180),"rust5",true,false,hr)))
+        local boom=countActor(m.sweepKit and m.spawnPart("sweep",pivotWp,hr,v(1550,180,180),"rust5",true)
+            or keep(W.box(p,pivotWp,v(1550,180,180),"rust5",true,false,hr)))
         m:registerActor(boom,"crane_arm"..tag,false)
         local beaconOff=at(3850,1700,2560)
         local beacon=countActor(fixed(beaconOff,v(140,140,140),"beacon"))
@@ -248,20 +270,24 @@ function H.build(m,p,keep,fixed)
         hz.cranes[#hz.cranes+1]={
             id="crane"..tag,side=s,pivotOff=pivotOff,radius=1550,
             actor=boom,beacon=beacon,phase="idle",age=s==1 and 0 or 2.5,
-            angle=-0.45,hitPlayer=false,
+            angle=1.08,hitPlayer=false,
         }
 
         -- 2. Suspended Fortress Cargo Pod + Shootable Retaining Pin + Crackable Hull Armor Plate.
-        local startOff=at(3800,1400,1450)
-        local landOff=at(3800,1400,490)
+        -- The aft Crown stair crosses this bay at Z=1410. Hang the
+        -- aft clevis under the slab, clear of the stair collision.
+        local startOff=at(3800,1400,s==1 and 1450 or 1135)
+        -- Local mesh floor is -54.5 cm. Seat it on the split steel at Z=378.
+        local landOff=at(3800,1400,484)
         local cargoWp=L.localToWorld(startOff,hp,hr)
-        local cargoActor=countActor(W.mesh and keep(W.mesh(p,"cargoPod",cargoWp,v(1.15,1.15,1.15),hr,true))
+        local cargoActor=countActor(W.mesh and keep(W.mesh(p,"cargoPod",cargoWp,v(2.15,1.65,1.95),hr,true))
             or fixed(startOff,v(460,460,320),"metalPatina","cargo"..tag))
         if W.mesh and W.valid(cargoActor) then
             if cargoActor.K2_AttachToActor then cargoActor:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false) end
             m:registerActor(cargoActor,"cargo"..tag,true,startOff)
         end
-        local pinOff=at(3800,1400,1680)
+        local pinOff=at(3800,s==1 and 1590 or 1650,startOff.Z+188)
+        countActor(fixed(at(3800,1510,startOff.Z+248),v(112,314,100),"metalBeam"))
         local pinActor=countActor(fixed(pinOff,v(110,110,120),"oxide","cargo_pin"..tag))
         local pinInfo=m.tracked[pinActor:GetAddress()]
         pinInfo.hp=35
@@ -275,18 +301,25 @@ function H.build(m,p,keep,fixed)
         plateInfo.hp=180
         plateInfo.maxHp=180
         plateInfo.kind="hull_plate"
-        local ventGlow=countActor(fixed(at(3800,1400,352),v(620,620,18),"amber"))
+        local ventGlow=countActor(fixed(at(3800,1400,352),v(25,670,14),"amber"))
+        local leaves={}
+        for _,k in ipairs({-1,1}) do
+            local leaf=countActor(fixed(add(plateOff,v(k*188,0,4)),v(376,760,26),"metalAged"))
+            hide(leaf,true)
+            leaves[#leaves+1]={actor=leaf,side=k}
+            countActor(fixed(at(3800+k*364,1400,378),v(30,754,6),"stripes"))
+        end
         hide(ventGlow,true)
 
         local plate={
             id="plate"..tag,side=s,off=plateOff,actor=plateActor,vent=ventGlow,
-            info=plateInfo,hp=180,maxHp=180,cracked=false,smokeAt=0,
+            leaves=leaves,info=plateInfo,hp=180,maxHp=180,cracked=false,smokeAt=0,
         }
         plateInfo.obj=plate
         hz.plates[#hz.plates+1]=plate
 
         local cargo={
-            id="cargo"..tag,side=s,startOff=startOff,landOff=landOff,
+            id="cargo"..tag,side=s,startOff=startOff,landOff=landOff,pinOff=pinOff,
             actor=cargoActor,pin=pinActor,pinInfo=pinInfo,plate=plate,
             dropped=false,falling=false,fallT=0,
         }
@@ -322,7 +355,7 @@ function H.build(m,p,keep,fixed)
         local ordSpecs={
             {id="ord_yard"..tag,  off=at(3550, 950,455)},
             {id="ord_ruins"..tag, off=at(5200,-1350,905)},
-            {id="ord_quay"..tag,  off=at(2200,-2450,455)},
+            {id="ord_quay"..tag,  off=at(1920,3010,455)},
         }
         for _,ospec in ipairs(ordSpecs) do
             local can=countActor(fixed(ospec.off,v(130,130,210),"oxide",ospec.id,nil,true))
@@ -344,13 +377,15 @@ function H.move(m,hp,hr,teleport,place)
     local moved=0
     for _,cr in ipairs(hz.cranes) do
         local piv=L.localToWorld(cr.pivotOff,hp,hr)
-        local localYaw=math.deg(cr.angle)
+        -- Arms are mirrored about the vessel, including the swept tip.
+        local angle=cr.angle+(cr.side<0 and math.pi or 0)
+        local localYaw=math.deg(angle)
         local localRot={Pitch=0,Yaw=localYaw,Roll=0}
         local worldRot=L.composeRot(hr,localRot)
-        local tipOff=add(cr.pivotOff,v(math.cos(cr.angle)*cr.radius*0.5,math.sin(cr.angle)*cr.radius*0.5,0))
+        local tipOff=add(cr.pivotOff,v(math.cos(angle)*cr.radius*0.5,math.sin(angle)*cr.radius*0.5,0))
         local centerWp=L.localToWorld(tipOff,hp,hr)
         cr.pivotWorld=piv
-        cr.tipWorld=L.localToWorld(add(cr.pivotOff,v(math.cos(cr.angle)*cr.radius,math.sin(cr.angle)*cr.radius,0)),hp,hr)
+        cr.tipWorld=L.localToWorld(add(cr.pivotOff,v(math.cos(angle)*cr.radius,math.sin(angle)*cr.radius,0)),hp,hr)
         place(cr.actor,centerWp,worldRot,teleport)
         moved=moved+1
     end
@@ -379,7 +414,9 @@ function H.reset(m)
     for _,cr in ipairs(hz.cranes) do
         cr.phase="idle"
         cr.age=cr.side==1 and 0 or 2.5
-        cr.angle=-0.45
+        cr.angle=1.08
+        cr.brakeAt=nil
+        cr.level=nil
         cr.hitPlayer=false
         hide(cr.beacon,true)
     end
@@ -402,6 +439,7 @@ function H.reset(m)
         cg.dropped=false
         cg.falling=false
         cg.fallT=0
+        cg.bounce,cg.struck,cg.restOff=nil,nil,nil
         if cg.pinInfo then cg.pinInfo.hp=cg.pinInfo.maxHp end
         hide(cg.pin,false)
         enableCol(cg.pin,true)
@@ -411,6 +449,8 @@ function H.reset(m)
         end
     end
     for _,pl in ipairs(hz.plates) do
+        pl.splitAt=nil
+        for _,leaf in ipairs(pl.leaves) do hide(leaf.actor,true) end
         pl.cracked=false
         pl.hp=pl.maxHp
         pl.smokeAt=0
@@ -463,8 +503,16 @@ local function tickCranes(m,p,pos,q,dt)
         cr.age=cr.age+dt*craneRate
         local near=q and math.abs(q.X-cr.pivotOff.X)<3200 and math.abs(q.Y-cr.pivotOff.Y)<3200 and q.Z>-200 and q.Z<3200
         if cr.phase=="idle" then
-            cr.angle=-0.45+0.12*math.sin(m.time*0.7+cr.side)
-            if cr.age>=5.0 and near then
+            local rest=1.08+0.09*math.sin(m.time*0.7+cr.side)
+            if cr.brakeAt then
+                local u=ease((m.time-cr.brakeAt)/1.45)
+                cr.angle=cr.brakeAngle+(rest-cr.brakeAngle)*u
+                if u>=1 then cr.brakeAt=nil end
+            else
+                cr.angle=rest
+            end
+            if cr.age>=5.0 and near and require("colossus_boss").claim(m,"crane",cr) then
+                cr.takeup=cr.angle
                 cr.phase="windup"
                 cr.age=0
                 cr.hitPlayer=false
@@ -473,7 +521,9 @@ local function tickCranes(m,p,pos,q,dt)
             end
         elseif cr.phase=="windup" then
             local u=ease(cr.age/1.25)
-            cr.angle=-0.45-0.42*u
+            -- Take up the drive, catch at the stop, then let go.
+            local start=cr.takeup or 1.08
+            cr.angle=start+(.47-start)*u-.045*math.sin(math.pi*u)
             if cr.age>=1.25 then
                 cr.phase="sweep"
                 cr.age=0
@@ -481,7 +531,7 @@ local function tickCranes(m,p,pos,q,dt)
             end
         elseif cr.phase=="sweep" then
             local u=ease(cr.age/1.45)
-            cr.angle=-0.87+2.65*u
+            cr.angle=.47+2.12*u
             local piv=cr.pivotWorld or m:getDeckPoint(cr.pivotOff)
             local tip=cr.tipWorld or piv
             for _,frac in ipairs({0.55,0.80,1.0}) do
@@ -495,16 +545,24 @@ local function tickCranes(m,p,pos,q,dt)
                 H.strikeDefenders(p,m,pt,310,280,210,1300,"crane")
             end
             if cr.age>=1.45 then
+                W.fxAt(p,"gear",tip,0.62,0.47,"crane_brake_"..cr.id)
+                W.vfx(p,"sparks",piv,1.15)
                 cr.phase="recover"
                 cr.age=0
             end
         elseif cr.phase=="recover" then
-            local u=ease(cr.age/2.0)
-            cr.angle=1.78*(1-u)-0.45*u
+            local u=ease((cr.age-.28)/1.72)
+            local idle=1.08+0.09*math.sin(m.time*.7+cr.side)
+            cr.angle=2.59*(1-u)+idle*u+.106*math.sin(cr.age*12)*math.exp(-cr.age*4)
             if cr.age>=2.0 then
                 cr.phase="idle"
                 cr.age=0
             end
+        end
+        if m.showSweep then
+            local level=cr.phase=="windup" and math.min(3,1+math.floor(cr.age/.42))
+                or cr.phase=="sweep" and 3 or 0
+            m:showSweep(cr,level)
         end
         local flash=(cr.phase=="windup" and (cr.age%0.24<0.14)) or cr.phase=="sweep"
         hide(cr.beacon,not flash)
@@ -561,7 +619,7 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
             -- Subtle volumetric godray shaft (MI_FakeGodray_01), never blinding white.
             W.line(p,sl.beam,hub,sl.target,sl.spotted and 24 or 16,"godray")
             -- Overhead flak barrage when spotlight holds lock.
-            if sl.spotted and pos and m.time>=sl.flakAt then
+            if sl.spotted and pos and m.time>=sl.flakAt and require("colossus_boss").claim(m,"flak",sl) then
                 local cd=(overclock and 3.1 or 4.8)*(trackDown and 1.45 or 1.0)
                 sl.flakAt=m.time+cd
                 local aim=W.copy(pos)
@@ -621,7 +679,8 @@ local function tickPurges(m,p,pos,q,dt)
             local wp=m:getDeckPoint(pg.off)
             if pg.phase=="idle" then
                 hide(pg.glow,true)
-                if pg.age>=7.5 then
+                if pg.age>=7.5 and q and len(add(q,pg.off,-1))<2800
+                    and require("colossus_boss").claim(m,"steam",pg) then
                     pg.phase="telegraph"
                     pg.age=0
                     W.fxAt(p,"hiss",wp,0.68,0.72,"purge_warn_"..pg.id)
@@ -674,14 +733,32 @@ local function tickCargoAndPlates(m,p,pos,dt,runState)
     for _,cg in ipairs(hz.cargos) do
         if cg.falling then
             cg.fallT=cg.fallT+dt
-            local u=clamp(cg.fallT/0.42)
+            local u=clamp(cg.fallT/math.sqrt(2*(cg.startOff.Z-cg.landOff.Z)/1225))
+            -- A shoulder under the hoist takes the first impact. The pod
+            -- glances toward the outboard edge, then crushes the deck.
+            if u>=.42 and not cg.struck then
+                cg.struck=true
+                local w=m.warden
+                if w and w.alive and W.valid(w.actor) then
+                    local center=m:getDeckPoint(cg.startOff)
+                    if require("colossus_warden").splash(p,m,center,590,240,"cargo_drop") then
+                        cg.restOff=add(cg.landOff,v(-110*cg.side,200*cg.side,0))
+                        W.vfx(p,"sparks",add(center,v(0,0,-200)),1.6)
+                    end
+                end
+            end
             local curOff=add(cg.startOff,add(cg.landOff,cg.startOff,-1),u*u)
+            if cg.restOff then curOff=add(curOff,add(cg.restOff,cg.landOff,-1),clamp((u-.42)/.58)) end
             local wp=L.localToWorld(curOff,hp,hr)
             if W.valid(cg.actor) and cg.actor.K2_SetActorLocationAndRotation then
-                cg.actor:K2_SetActorLocationAndRotation(wp,hr,false,{},false)
+                local tilt=math.sin(math.pi*u)*cg.side
+                if cg.restOff then tilt=tilt+2*cg.side*math.sin(math.pi*clamp((u-.42)/.58)) end
+                local rot=L.composeRot(hr,{Pitch=4*tilt,Yaw=6*tilt,Roll=-3*tilt})
+                cg.actor:K2_SetActorLocationAndRotation(wp,rot,false,{},false)
             end
             if u>=1 then
                 cg.falling=false
+                cg.bounce=m.time
                 W.vfx(p,"dustWide",wp,3.4)
                 W.vfx(p,"wallBreak",wp,1.8)
                 W.fxAt(p,"impactLarge",wp,0.68,0.92,"cargo_slam_"..cg.id)
@@ -696,9 +773,24 @@ local function tickCargoAndPlates(m,p,pos,dt,runState)
                     runState.dip=math.max(runState.dip or 0,3.2)
                 end
             end
+        elseif cg.bounce then
+            local t=m.time-cg.bounce
+            if t>=.85 then t=0 cg.bounce=nil end
+            -- Rock about alternate edges as the suspension load comes off.
+            local a=math.sin(21*t)*math.exp(-6*t)
+            local q=add(cg.restOff or cg.landOff,v(0,0,24*math.abs(a)))
+            local rot=L.composeRot(hr,{Pitch=cg.plate.side*8*a,Yaw=0,Roll=0})
+            if W.valid(cg.actor) and cg.actor.K2_SetActorLocationAndRotation then
+                cg.actor:K2_SetActorLocationAndRotation(L.localToWorld(q,hp,hr),rot,false,{},false)
+            end
         end
     end
     for _,pl in ipairs(hz.plates) do
+        if pl.splitAt then
+            local age=m.time-pl.splitAt
+            if age>=1.15 then age=4 pl.splitAt=nil end
+            setSplit(pl,age)
+        end
         if pl.cracked and m.time>=(pl.smokeAt or 0) then
             pl.smokeAt=m.time+1.4
             local wp=m:getDeckPoint(pl.off)
@@ -766,6 +858,29 @@ local function tickAtmosphere(m,p,dt)
     end
 end
 
+function H.cancelAttacks(m)
+    local hz=m.hazards
+    if not hz then return end
+    for _,cr in ipairs(hz.cranes) do
+        if cr.phase=="windup" or cr.phase=="sweep" then
+            cr.brakeAt,cr.brakeAngle=m.time,cr.angle
+            if m.showSweep then m:showSweep(cr,0) end
+            cr.phase,cr.age="idle",0
+            hide(cr.beacon,true)
+        end
+    end
+    for _,pg in ipairs(hz.purges) do
+        if pg.phase=="telegraph" or pg.phase=="purge" then
+            pg.phase,pg.age="idle",0
+            hide(pg.glow,true)
+        end
+    end
+    for i=#hz.flaks,1,-1 do
+        W.destroy(hz.flaks[i].beam and hz.flaks[i].beam.rope)
+        table.remove(hz.flaks,i)
+    end
+end
+
 function H.tick(m,p,pos,dt,runState)
     local hz=m.hazards
     if not hz or dt<=0 then return end
@@ -779,10 +894,7 @@ function H.tick(m,p,pos,dt,runState)
                 sl.light.SpotLightComponent:SetIntensity(0)
             end
         end
-        for i=#hz.flaks,1,-1 do
-            W.destroy(hz.flaks[i].beam and hz.flaks[i].beam.rope)
-            table.remove(hz.flaks,i)
-        end
+        H.cancelAttacks(m)
         hz.spotted=false
         return
     end

@@ -121,7 +121,14 @@ local function menu(p)
     local m=FindFirstOf("MainMenu_C")
     if not m or not m:IsValid() or not m:IsInViewport() or m["Is a Pause Menu?"] then return end
     local first=row or colossusRow
-    if first and first:IsValid() and first:GetParent():IsValid() and first.Parent:GetAddress()==m:GetAddress() then return end
+    -- After travel a recycled UObject address can pass IsValid while
+    -- referring to a different class. Keep rows if the menu survived.
+    if first and first:IsValid() then
+        local ok,attached=pcall(function()
+            return first.Parent:GetAddress()==m:GetAddress() and first:GetParent():IsValid()
+        end)
+        if ok and attached then return end
+    end
     if not m.Widget_MainSelection_160:IsValid() then return end
     if not installed then
         local path="/Game/CustomContent/Player/UI/Widget_MainSelection.Widget_MainSelection_C:"

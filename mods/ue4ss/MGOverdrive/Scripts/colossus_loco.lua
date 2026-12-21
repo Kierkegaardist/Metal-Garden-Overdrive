@@ -140,7 +140,7 @@ function Loco.rotFromDownDir(boneDir,sideAxis)
 end
 
 -- Analytical 2-bone leg IK in world space. Clamps reach cleanly to <= 0.985 * (L1 + L2).
-function Loco.solveLegIK(hip,ankle,fwd,right,L1,L2,bendSign)
+function Loco.solveLegIK(hip,ankle,fwd,right,L1,L2,bendSign,deflection)
     L1=L1 or Loco.L1
     L2=L2 or Loco.L2
     bendSign=bendSign or 1
@@ -153,6 +153,7 @@ function Loco.solveLegIK(hip,ankle,fwd,right,L1,L2,bendSign)
     local cosA=clamp((L1*L1+d*d-L2*L2)/(2*L1*d),-1,1)
     local sinA=math.sqrt(math.max(0,1-cosA*cosA))
     local pref=scale(fwd,bendSign)
+    if deflection then pref=add(pref,right,deflection) end
     local ortho=add(pref,dir,-dot(pref,dir))
     if len(ortho)<1e-4 then ortho=v(fwd.X,fwd.Y,fwd.Z) end
     ortho=unit(ortho)
@@ -255,6 +256,9 @@ function Loco.new(waypoints,origin)
         bellVel=0,
         bellRoll=0,
         bellRollVel=0,
+        bank=0,
+        idle=0,
+        clock=0,
         lastVel=v(0,0,0),
         legs={},
         events={},
@@ -298,10 +302,28 @@ function Loco.setSpeedScale(self,scale)
 end
 
 function Loco.stagger(self,duration,pitchKick,rollKick)
-    self.staggerDur=math.max(0.4,duration or 2.0)
+    duration=math.max(0.4,duration or 2.0)
+    if duration<1 and (self.staggerT or 0)>0 and self.staggerDur>=1 then return end
+    self.staggerDur=duration
     self.staggerT=self.staggerDur
+    self.fromPitch=self.kickPitch or 0
+    self.fromRoll=self.kickRoll or 0
+    self.fromLoad=self.load or 0
     self.staggerPitch=clamp(pitchKick or -2.6,-5.0,5.0)
     self.staggerRoll=clamp(rollKick or 2.8,-5.5,5.5)
+end
+
+-- A strike twists the knee about the hip-to-ankle axis, keeping both pins
+-- seated. Accumulate velocity, not position, even for simultaneous pellets.
+function Loco.strikeLeg(self,index,damage,broken)
+    local leg=self.legs[index]
+    if not leg then return end
+    local side=leg.spec.hip.Y<0 and -1 or 1
+    local impulse=broken and 1.65 or clamp(damage/65,0.22,1.05)
+    leg.twistRate=clamp((leg.twistRate or 0)-side*impulse,-1.8,1.8)
+    if broken then
+        Loco.stagger(self,2.2,-leg.spec.bend*2.4,side*2.8)
+    end
 end
 
 function Loco.setCollapse(self,active,progress)
@@ -331,10 +353,12 @@ function Loco.reset(self,mode)
     self.listRoll=0
     self.listPitchTarget=0
     self.listRollTarget=0
+    self.suspension=nil
     self.staggerT=0
     self.staggerDur=0
     self.staggerPitch=0
     self.staggerRoll=0
+    self.kickPitch,self.kickRoll,self.load=0,0,0
     self.collapseActive=false
     self.collapseProgress=0
     self.wreckageActive=false
@@ -343,6 +367,7 @@ function Loco.reset(self,mode)
     self.bellVel=0
     self.bellRoll=0
     self.bellRollVel=0
+    self.bank,self.idle,self.clock=0,0,0
     self.lastVel=v(0,0,0)
     self.events={}
     if mode then self.mode=mode end
@@ -352,6 +377,8 @@ function Loco.reset(self,mode)
     for i,leg in ipairs(self.legs) do
         local restWorld=Loco.localToWorld(v(leg.spec.foot.X,leg.spec.foot.Y,0),basePos,baseRot)
         leg.swinging=false
+        leg.soleYaw,leg.turnFrom,leg.turnTo=yaw,nil,nil
+        leg.twist,leg.twistRate,leg.swingU,leg.skipSwing=0,0,nil,nil
         leg.footPos=v(restWorld.X,restWorld.Y,basePos.Z)
         leg.startPos=v(restWorld.X,restWorld.Y,basePos.Z)
         leg.targetPos=v(restWorld.X,restWorld.Y,basePos.Z)
@@ -361,19 +388,56 @@ function Loco.reset(self,mode)
 end
 
 -- Advance locomotion by dt seconds. Optional sampleGround(relX, relY) returns seabed Z relative to origin.
+-- Each corner unloads before lift, then takes weight through the strut
+-- at contact. Integrate the damped mount about a moving equilibrium.
+local function suspensionAxis(x,v,target,dt)
+    local d=x-target
+    local c,s=math.cos(4*dt),math.sin(4*dt)
+    local e=math.exp(-3.2*dt)
+    return target+e*(d*c+(v+3.2*d)*s/4),e*(v*c-(26.24*d+3.2*v)*s/4)
+end
+
+local function suspension(self,dt,drive)
+    local b=self.suspension
+    if not b then
+        b={p=0,r=0,h=0,pv=0,rv=0,hv=0}
+        self.suspension=b
+    end
+    local p,r,h=0,0,0
+    for _,leg in ipairs(self.legs) do
+        local spec=leg.spec
+        local phase=(self.phase+spec.phase)%1
+        local lift=smoothstep((phase-Loco.DUTY+0.055)/0.08)
+        local u=leg.swingU or (phase-Loco.DUTY)/(1-Loco.DUTY)
+        local w=lift*(1-smoothstep((u-0.53)/0.47))*drive
+        if leg.skipSwing or self.kneelTarget==1 then w=0 end
+        p=p+spec.bend*w
+        r=r-(spec.hip.Y/4200)*w
+        h=h+w
+    end
+    b.p,b.pv=suspensionAxis(b.p,b.pv,0.64*p,dt)
+    b.r,b.rv=suspensionAxis(b.r,b.rv,0.82*r,dt)
+    b.h,b.hv=suspensionAxis(b.h,b.hv,56*h,dt)
+    return b
+end
+
 function Loco.step(self,dt,sampleGround)
     self.events={}
     dt=math.max(0,math.min(dt or 0,0.1))
 
     -- Smooth 5.0 s kneel transition (0 = standing, 1 = kneeling).
+    local settled
     if self.kneel~=self.kneelTarget then
         local rate=dt/Loco.KNEEL_TIME
         if self.kneel<self.kneelTarget then
             self.kneel=math.min(self.kneelTarget,self.kneel+rate)
+            if self.kneel>=1 then settled="kneel" end
         else
             self.kneel=math.max(self.kneelTarget,self.kneel-rate)
+            if self.kneel<=0 then settled="rise" end
         end
     end
+    self.clock=(self.clock or 0)+dt
     local kSmooth=smoothstep(self.kneel)
     -- Smooth permanent battle-damage listing and transient leg/system stagger.
     local listAlpha=1-math.exp(-dt*1.4)
@@ -382,26 +446,42 @@ function Loco.step(self,dt,sampleGround)
     local stagW=0
     if (self.staggerT or 0)>0 then
         self.staggerT=math.max(0,self.staggerT-dt)
-        local u=self.staggerT/math.max(0.1,self.staggerDur or 1)
-        stagW=math.sin(u*math.pi)
+        local duration=self.staggerDur
+        local elapsed=duration-self.staggerT
+        local attack=math.min(0.48,duration*0.23)
+        local rise=smoothstep(elapsed/attack)
+        local weight=rise*(1-smoothstep((elapsed-attack)/(duration-attack)))
+        -- Small interruptions barely load the suspension. A new break
+        -- blends from the pose actually on screen, even during recovery.
+        stagW=self.fromLoad*(1-rise)+weight*math.min(1,duration/2)
+        self.kickPitch=self.fromPitch*(1-rise)+self.staggerPitch*weight
+        self.kickRoll=self.fromRoll*(1-rise)+self.staggerRoll*weight
     end
+    self.load=stagW
     local stagSlow=1-0.65*stagW
     local speedScale=(self.speedScale or 1.0)*stagSlow
     local moveFactor=(not self.collapseActive and not self.wreckageActive and self.mode=="stride") and (1-kSmooth)*speedScale or 0
 
     -- Advance arc-length patrol spline and gait phase smoothly.
-    local stepDist=Loco.WALK_SPEED*moveFactor*dt
+    local travel=moveFactor
+    if self.kneelTarget==1 and self.plantedCount==4 then travel=0 end
+    local stepDist=Loco.WALK_SPEED*travel*dt
     self.dist=(self.dist+stepDist)%self.spline.total
-    self.phase=(self.phase+(dt/Loco.CYCLE_TIME)*moveFactor)%1
+    self.phase=(self.phase+(dt/Loco.CYCLE_TIME)*travel)%1
 
     local groundPos,pathYaw,tan=Loco.sampleSpline(self.spline,self.dist)
     local _,lookYaw=Loco.sampleSpline(self.spline,self.dist+5000)
     local targetYaw=lookYaw
     local dyaw=(targetYaw-(self.yaw or pathYaw)+180)%360-180
-    local maxTurn=3.5*dt*moveFactor -- monumental 3.5 deg/s max turn rate
+    local maxTurn=3.5*dt*travel -- monumental 3.5 deg/s max turn rate
+    local yawFrom=self.yaw or pathYaw
     if math.abs(dyaw)<=maxTurn then self.yaw=targetYaw
-    else self.yaw=(self.yaw or pathYaw)+(dyaw>0 and maxTurn or -maxTurn) end
+    else self.yaw=yawFrom+(dyaw>0 and maxTurn or -maxTurn) end
     local yaw=self.yaw
+    -- Lean into the turn: the outside legs carry the hull round, so the
+    -- deck banks toward the inside of the curve and eases out of it.
+    local turnRate=dt>1e-4 and ((yaw-yawFrom+180)%360-180)/dt or 0
+    self.bank=(self.bank or 0)+(clamp(turnRate*0.42,-1.5,1.5)-(self.bank or 0))*(1-math.exp(-dt*0.9))
     local walkScale=moveFactor
 
     -- Progressive sideways capsize, pitch-down, tremor & sinking into Breakwater bay during Great Collapse,
@@ -421,11 +501,25 @@ function Loco.step(self,dt,sampleGround)
     end
 
     -- Monumental stride heave, gentle pitch & roll, plus permanent battle-damage list, stagger & collapse.
-    local heave=110*math.sin(self.phase*math.pi*4)*walkScale-260*stagW
-    local pitch=1.6*math.sin(self.phase*math.pi*2)*walkScale-6.0*kSmooth
-        +(self.listPitch or 0)+(self.staggerPitch or 0)*stagW+colPitch
-    local roll=1.4*math.sin(self.phase*math.pi*2+0.7)*walkScale
-        +(self.listRoll or 0)+(self.staggerRoll or 0)*stagW+colRoll
+    local mount=suspension(self,dt,walkScale)
+    if settled then
+        -- The hull drops the last few centimetres onto its knees and
+        -- rocks forward; rising, the struts lock and lift it clear.
+        local down=settled=="kneel"
+        mount.hv=mount.hv+(down and -520 or 240)
+        mount.pv=mount.pv+(down and -1.6 or 0.7)
+        self.events[#self.events+1]={kind="settle",kneel=down,pos=v(groundPos.X,groundPos.Y,groundPos.Z)}
+    end
+    -- At rest the pressure plant keeps cycling: a slow chest-deep breath
+    -- that fades in as the stride stops and out as it resumes.
+    self.idle=(self.idle or 0)+((1-math.min(1,walkScale))-(self.idle or 0))*(1-math.exp(-dt*0.6))
+    local breath=math.sin(self.clock*2*math.pi/7.5)
+    local heave=mount.h+62*math.sin(self.phase*math.pi*4)*walkScale-260*stagW+46*breath*self.idle
+    local pitch=mount.p+0.98*math.sin(self.phase*math.pi*2)*walkScale-6.0*kSmooth
+        +0.32*math.sin(self.clock*2*math.pi/7.5-1.1)*self.idle
+        +(self.listPitch or 0)+(self.kickPitch or 0)+colPitch
+    local roll=mount.r+0.78*math.sin(self.phase*math.pi*2+0.7)*walkScale+self.bank
+        +(self.listRoll or 0)+(self.kickRoll or 0)+colRoll
     local hipZ=groundPos.Z+Loco.HIP_STAND-Loco.HIP_KNEEL_DROP*kSmooth+heave-colDrop
 
     local hipOrigin=v(groundPos.X,groundPos.Y,hipZ)
@@ -438,7 +532,7 @@ function Loco.step(self,dt,sampleGround)
     local hullPos=Loco.localToWorld(v(0,0,Loco.HULL_DECK_OFFSET),hipOrigin,hullRot)
 
     -- Bell-pendulum damped harmonic oscillator coupled to hull velocity changes.
-    local curVel=scale(tan,Loco.WALK_SPEED*moveFactor)
+    local curVel=scale(tan,Loco.WALK_SPEED*travel)
     local acc=dt>1e-4 and scale(sub(curVel,self.lastVel),1/dt) or v(0,0,0)
     self.lastVel=curVel
     local driveP=clamp(dot(acc,flatFwd)/180,-1,1)*6.0+4.5*math.sin(self.phase*math.pi*4)*walkScale
@@ -458,31 +552,62 @@ function Loco.step(self,dt,sampleGround)
     local swingLen=1-Loco.DUTY
     local plantedCount=0
     for i,leg in ipairs(self.legs) do
+        leg.soleYaw=leg.soleYaw or yaw
         local lp=(self.phase+leg.spec.phase)%1
-        local inSwing=(moveFactor>0.15) and (lp>=Loco.DUTY)
-        local idealXY=Loco.localToWorld(v(leg.spec.foot.X,leg.spec.foot.Y,0),groundPos,flatRot)
+        -- Finish an airborne step on its own clock when the drive stalls.
+        -- Never start again halfway through that same window after rising.
+        if lp<Loco.DUTY then leg.skipSwing=nil end
+        local canLift=travel>0 and self.kneelTarget==0
+        if not leg.swinging and not canLift and lp>=Loco.DUTY then leg.skipSwing=true end
+        local inSwing=lp>=Loco.DUTY and not leg.skipSwing and (canLift or leg.swinging)
 
         if inSwing then
             local u=clamp((lp-Loco.DUTY)/swingLen,0,1)
             if not leg.swinging then
                 leg.swinging=true
                 leg.startPos=v(leg.footPos.X,leg.footPos.Y,leg.seabedZ)
-                local futurePos,futureYaw=Loco.sampleSpline(self.spline,self.dist+swingTargetLead)
-                local fdy=(futureYaw-yaw+180)%360-180
-                local maxSwingTurn=3.5*Loco.CYCLE_TIME*(1-Loco.DUTY)
-                local predYaw=yaw+(math.abs(fdy)<=maxSwingTurn and fdy or (fdy>0 and maxSwingTurn or -maxSwingTurn))
+                local futurePos=Loco.sampleSpline(self.spline,self.dist+swingTargetLead)
+                -- Forecast the same look-ahead and steering limit as the
+                -- hull through mid-stance, especially at the hairpin.
+                local predYaw=yaw
+                local turn=3.5*swingTargetLead/(12*Loco.WALK_SPEED)
+                for j=1,12 do
+                    local _,heading=Loco.sampleSpline(self.spline,self.dist+5000+swingTargetLead*j/12)
+                    predYaw=predYaw+clamp((heading-predYaw+180)%360-180,-turn,turn)
+                end
+                -- A planted pad cannot pivot with the torso. Steer it
+                -- in the air toward its predicted mid-stance heading.
+                leg.turnFrom=leg.soleYaw
+                leg.turnTo=leg.soleYaw+((predYaw-leg.soleYaw+180)%360-180)
                 local target=Loco.localToWorld(v(leg.spec.foot.X,leg.spec.foot.Y,0),futurePos,{Pitch=0,Yaw=predYaw,Roll=0})
                 local gz=sampleGround and sampleGround(target.X,target.Y) or groundPos.Z
                 leg.targetPos=v(target.X,target.Y,gz or groundPos.Z)
             end
-            local us=smoothstep(u)
-            local arc=math.sin(math.pi*u)*Loco.STEP_LIFT*moveFactor
+            if leg.swingU then
+                u=math.min(1,math.max(u,leg.swingU+dt*0.72/(Loco.CYCLE_TIME*swingLen)))
+            end
+            leg.swingU=u
+            local us=smoothstep((u-0.045)/0.93)
+            leg.soleYaw=lerp(leg.turnFrom,leg.turnTo,smoothstep((u-0.09)/0.82))
+            -- Ease free of suction, carry the foot high, then let it
+            -- fall under load. Keep the final descent fast at contact.
+            local arc=math.sin(math.pi*u)*Loco.STEP_LIFT*(1-(1-math.min(1,u/0.36))^2)
             local pNow=lerpV(leg.startPos,leg.targetPos,us)
             leg.footPos=v(pNow.X,pNow.Y,pNow.Z+arc)
             leg.seabedZ=lerp(leg.startPos.Z,leg.targetPos.Z,us)
-        else
+            if u>=1 then leg.skipSwing=true end
+        end
+        if not inSwing or leg.skipSwing then
             if leg.swinging then
+                -- Landing impulse acts at the loaded corner, with a softer
+                -- catch when hydraulics finish a step during kneeling.
+                local load=0.45+0.55*math.min(1,moveFactor)
+                mount.hv=mount.hv-330*load
+                mount.pv=mount.pv-leg.spec.bend*2.7*load
+                mount.rv=mount.rv+leg.spec.hip.Y/4200*3.4*load
                 leg.swinging=false
+                leg.soleYaw=leg.turnTo
+                leg.swingU=nil
                 leg.footPos=v(leg.targetPos.X,leg.targetPos.Y,leg.targetPos.Z)
                 leg.seabedZ=leg.targetPos.Z
                 self.events[#self.events+1]={
@@ -491,27 +616,35 @@ function Loco.step(self,dt,sampleGround)
                     pos=v(leg.footPos.X,leg.footPos.Y,leg.footPos.Z),
                     impact=moveFactor,
                 }
-            else
-                -- Keep planted feet firmly locked to seabed; never teleport during active striding.
-                if moveFactor<0.05 then
-                    local err=len(sub(v(idealXY.X,idealXY.Y,0),v(leg.footPos.X,leg.footPos.Y,0)))
-                    if err>6500 then
-                        local gz=sampleGround and sampleGround(idealXY.X,idealXY.Y) or groundPos.Z
-                        leg.seabedZ=gz or groundPos.Z
-                        leg.footPos=v(idealXY.X,idealXY.Y,leg.seabedZ)
-                    end
-                end
             end
             plantedCount=plantedCount+1
         end
 
         leg.hipPos=Loco.localToWorld(leg.spec.hip,hipOrigin,hullRot)
         local ankle=v(leg.footPos.X,leg.footPos.Y,leg.footPos.Z+Loco.FOOT_H)
-        local knee,uRot,lRot,fRot=Loco.solveLegIK(leg.hipPos,ankle,flatFwd,flatRight,Loco.L1,Loco.L2,leg.spec.bend)
+        if leg.twistRate then
+            -- Exact damped spring, independent of render rate.
+            local x,r=leg.twist or 0,leg.twistRate
+            local c,s=math.cos(10*dt),math.sin(10*dt)
+            local decay=math.exp(-6*dt)
+            leg.twist=decay*(x*c+(r+6*x)*s/10)
+            leg.twistRate=decay*(r*c-(136*x+6*r)*s/10)
+            if math.abs(leg.twist)+math.abs(leg.twistRate)<0.0001 then
+                leg.twist,leg.twistRate=nil,nil
+            end
+        end
+        local knee,uRot,lRot,fRot=Loco.solveLegIK(leg.hipPos,ankle,flatFwd,flatRight,Loco.L1,Loco.L2,leg.spec.bend,leg.twist)
         leg.kneePos=knee
         leg.upperRot=uRot
         leg.lowerRot=lRot
-        leg.footRot=fRot
+        leg.levelRot=fRot
+        -- Toe trails the ascending ankle, then levels out before contact.
+        if leg.swingU then
+            local u=leg.swingU
+            leg.footRot={Pitch=-7*math.sin(2*math.pi*u)*math.sin(math.pi*u),Yaw=leg.soleYaw,Roll=0}
+        else
+            leg.footRot={Pitch=0,Yaw=leg.soleYaw,Roll=0}
+        end
         leg.anklePos=ankle
     end
 

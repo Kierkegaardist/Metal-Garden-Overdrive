@@ -113,19 +113,30 @@ function Z.build(m,p,keep,fixed)
     end
     zone.summitLamp=lamp(v(S.x,S.y,sTop+1350),5600,14000)
 
-    -- Interactive Summit Great Bell hit volume aligned with the hanging bronze bell clapper
-    -- inside SummitBelfry (hidden so sculpted bronze bell stays pure; 0 extra movers).
-    local bellTarget=put(v(S.x,S.y,sTop+1450),v(460,460,380),"iron","summit_bell",nil,true)
-    if W.valid(bellTarget) then
-        if bellTarget.SetActorHiddenInGame then bellTarget:SetActorHiddenInGame(true) end
-        local bInfo=m.tracked[bellTarget:GetAddress()]
-        if bInfo then
-            bInfo.kind="summit_bell"
-            bInfo.hp=1
-            bInfo.maxHp=1
-        end
-        zone.summitBell=bellTarget
+    -- The casting ends 18.35 m above the dais. Hang a jointed striker
+    -- from its bronze boss. Its visible steel drum owns the shot collision.
+    local function target(z,d,h,mat,hidden)
+        local a=put(v(S.x,S.y,sTop+z),v(d,d,h),mat,"summit_bell",nil,true)
+        local info=m.tracked[a:GetAddress()]
+        info.kind="summit_bell"
+        info.hp,info.maxHp=1,1
+        if hidden then a:SetActorHiddenInGame(true) end
+        return a
     end
+    zone.summitBell=target(1450,352,300,"metalBeam")
+    zone.bow=target(2200,1540,128,"iron",true)
+    zone.waist=target(2700,850,860,"iron",true)
+    zone.collars={}
+    local function collar(z,d,h,mat)
+        local a=put(v(S.x,S.y,sTop+z),v(d,d,h),mat,nil,nil,true)
+        table.insert(zone.collars,a)
+        a:K2_AttachToActor(zone.summitBell,FName("None"),1,1,1,false)
+    end
+    collar(1740,94,320,"iron")
+    collar(1570,376,44,"iron")
+    collar(1330,376,44,"iron")
+    collar(1450,360,16,"amber")
+    zone.readyBand=zone.collars[#zone.collars]
 
     assert(zone.count<=Z.BUDGET,"Zone 4 over actor budget: "..zone.count)
     m.zone4=zone

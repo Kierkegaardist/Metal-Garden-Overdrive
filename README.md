@@ -43,7 +43,7 @@ Keep the extracted folder for removal. The scripts are unsigned and readable. Re
 
 **One button controls both grapple styles.** Face the anchor and move toward it to reel in. For a swing, look along the arc and strafe. Release while you still have speed. You can also grapple directly out of the water onto coastal ledges or The Scrape's limbs.
 
-The pistol works as a six-shot revolver. The two-shell shotgun fires a wide horizontal spread. In the sniper slot, hold fire to charge the coil gun and release to pierce armor, enemies, or exterior boiler hull grates.
+The pistol works as a six-shot revolver. The two-shell shotgun fires a wide horizontal spread. From either upper stair landing, aim down the sights at the glowing band on the Summit Bell and fire to ring it. Only the bell responds beyond normal shotgun range. In the sniper slot, hold fire to charge the coil gun and release to pierce armor, enemies, or exterior boiler hull grates.
 
 ## Saves, records, and compatibility
 

@@ -227,13 +227,18 @@ local function tick(p,s,dt)
         local targetGrav=s.original.grav*((s.course and s.course.machine and s.course.machine.gravityScale) or 1.0)
         if math.abs((m.GravityScale or 1.0)-targetGrav)>0.01 then m.GravityScale=targetGrav end
     end
+    local deckVelocity
     local rise=0
     if lift and ground and lift.deck and (lift.speed or 0)>0 then
         local _,_,base=W.hit(p,pos,add(pos,v(0,0,-160)))
         if W.valid(base) and base:GetAddress()==lift.deck:GetAddress() then rise=lift.speed end
     elseif s.course and s.course.machine and s.course.machine.baseRise and ground then
         local _,_,base=W.hit(p,pos,add(pos,v(0,0,-180)))
-        if W.valid(base) then rise=math.max(0,s.course.machine:baseRise(base,pos) or 0) end
+        if W.valid(base) then
+            local machine=s.course.machine
+            rise=math.max(0,machine:baseRise(base,pos) or 0)
+            if machine.deckVelocity then deckVelocity=machine:deckVelocity(base,pos) end
+        end
     elseif f.rise and f.rise>0 and not ground and k.jump and not prev.jump and vel.Z>200 then
         -- Native Jump may have entered Falling before ReceiveTick. Only
         -- restore a missing vertical component, never double an engine launch.
@@ -489,6 +494,13 @@ local function tick(p,s,dt)
             interrupt(p,s)
             f.jump,f.edge,f.leap=nil,nil,nil
             B.push(p,s,"leap",nil,M.dot(wish,right))
+            -- This custom launch overwrites UE's velocity after switching
+            -- to Falling. Carry the deck exactly once on grounded jumps.
+            if deckVelocity and ground and not swimming then
+                vel.X=vel.X+deckVelocity.X
+                vel.Y=vel.Y+deckVelocity.Y
+                rise=math.max(0,deckVelocity.Z)
+            end
             vel.Z=math.max(vel.Z,height+rise)
             if swimming then G.exitWater(p,s,pos) else m:SetMovementMode(3,0) end
             m.Velocity=vel

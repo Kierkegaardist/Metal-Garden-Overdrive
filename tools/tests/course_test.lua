@@ -262,6 +262,29 @@ check("sniper reserve",tools["Sniper Current Total Ammo Count"]==40)
 check("native reload owns magazine",tools[mag]==0)
 check("revolver cylinder",tools["Pistol Current Amount of Bullets in Magazine"]==6)
 check("shell reserve",tools["Shotgun Current Total Ammo Count"]==60)
+do
+    local oldHit,oldController,oldWeapon=W.hit,p.Controller,tools["Current Equipped Weapon"]
+    local function collider(id)
+        return {IsValid=function() return true end,GetAddress=function() return id end}
+    end
+    local guardian,rack,body=collider(90),collider(91),collider(92)
+    local count,damage=0,{}
+    W.hit=function(_,eye)
+        count=count+1
+        return eye,nil,guardian,count<=5 and rack or body
+    end
+    p.Controller={PlayerCameraManager={GetCameraLocation=function() return v(0,0,0) end,
+        GetCameraRotation=function() return {Pitch=0,Yaw=0} end}}
+    local machine={warden={alive=true,actor=guardian},isTarget=function() return true end,
+        hit=function(_,_,_,amount,_,_,_,_,part) damage[part]=(damage[part] or 0)+amount end}
+    tools["Current Equipped Weapon"]=1
+    s.gun.shells=1
+    guns.tick(p,s,{time=0,course={machine=machine}},false,false,function() end)
+    check("one shell splits 18 pellets across Warden armor without double damage",
+        count==18 and damage[rack]==55 and damage[body]==143)
+    W.hit,p.Controller,tools["Current Equipped Weapon"]=oldHit,oldController,oldWeapon
+    s.machine=nil
+end
 s.time=1
 s.origin=base
 P.tick(p,s,0.01,base)
@@ -748,19 +771,91 @@ do
         check("colossus no foot teleport @"..fps,maxStep<(fps==30 and 350 or fps==60 and 200 or 120),string.format("%.1f",maxStep))
     end
 
+    do
+        for _,fps in ipairs({30,60,144}) do
+            for i=1,4 do
+                local lc=Loco.new()
+                local leg=lc.legs[i]
+                local start=leg.kneePos
+                local ankle=leg.anklePos
+                Loco.strikeLeg(lc,i,38,false)
+                Loco.step(lc,1/fps)
+                local tag=" "..leg.id.." @"..fps
+                check("knee recoils inward on first frame"..tag,leg.twist*leg.spec.hip.Y<0 and W.len(W.add(start,leg.kneePos,-1))>1)
+                check("round leaves foot and hull drive alone"..tag,W.len(W.add(ankle,leg.anklePos,-1))<0.01 and lc.load==0)
+                Loco.strikeLeg(lc,i,120,true)
+                for n=1,math.floor(fps/2) do Loco.step(lc,1/fps) end
+                check("break loads struck corner"..tag,lc.kickPitch*leg.spec.bend<0 and lc.kickRoll*leg.spec.hip.Y>0)
+                local before=lc.hullPos
+                Loco.stagger(lc,0.7,-0.6,0.6)
+                Loco.step(lc,1/fps)
+                check("light interruption preserves break"..tag,lc.staggerT>1.5 and W.len(W.add(before,lc.hullPos,-1))<1000/fps)
+                Loco.reset(lc)
+                check("reset clears impulse"..tag,not leg.twist and lc.load==0 and lc.kickPitch==0)
+            end
+            local lc=Loco.new()
+            local worst=0
+            for frame=1,24*fps do
+                if frame==fps or frame==13*fps then Loco.setKneel(lc,true) end
+                if frame==7*fps or frame==15*fps then Loco.setKneel(lc,false) end
+                local old={}
+                for i,leg in ipairs(lc.legs) do old[i]=leg.footPos end
+                Loco.step(lc,1/fps)
+                for i,leg in ipairs(lc.legs) do
+                    worst=math.max(worst,W.len(W.add(old[i],leg.footPos,-1))*fps)
+                end
+            end
+            check("mid-step kneel and reversal stay continuous @"..fps,worst<6000,worst)
+        end
+    end
+
     -- 5. Kneeling state machine (0 -> 1 -> 0): drops -30 m, pitches -6 deg, pauses leg lifts
     local kl=Loco.new(Loco.WAYPOINTS,Col.origin)
     local standHipZ=kl.hipOrigin.Z
     Loco.setKneel(kl,true)
-    local kneelEvents=0
+    local kneelEvents,settles=0,0
     for i=1,360 do -- 6.0 s at 60 FPS
         Loco.step(kl,1/60,nil)
-        if kl.kneel>0.99 then kneelEvents=kneelEvents+#kl.events end
+        for _,ev in ipairs(kl.events) do
+            if ev.kind=="footfall" and kl.kneel>0.99 then kneelEvents=kneelEvents+1 end
+            if ev.kind=="settle" and ev.kneel then settles=settles+1 end
+        end
     end
+    check("colossus settles onto its knees once",settles==1,settles)
     check("colossus kneels -30m and pitches -6deg",
         math.abs(kl.kneel-1)<1e-4 and math.abs((standHipZ-kl.hipOrigin.Z)-Loco.HIP_KNEEL_DROP)<150 and math.abs(kl.hullRot.Pitch+6.0)<0.2,
         string.format("k=%.2f drop=%.1f pitch=%.2f",kl.kneel,standHipZ-kl.hipOrigin.Z,kl.hullRot.Pitch))
     check("colossus pauses footfalls while kneeling",kneelEvents==0,kneelEvents)
+    -- Kneeling, the hull breathes slowly in place; feet stay planted.
+    do
+        local planted={}
+        for i,leg in ipairs(kl.legs) do planted[i]=W.copy(leg.footPos) end
+        local lo,hi,slip=math.huge,-math.huge,0
+        for i=1,60*16 do
+            Loco.step(kl,1/60,nil)
+            lo,hi=math.min(lo,kl.hipOrigin.Z),math.max(hi,kl.hipOrigin.Z)
+            for j,leg in ipairs(kl.legs) do slip=math.max(slip,W.len(W.add(leg.footPos,planted[j],-1))) end
+        end
+        check("kneeling hull breathes 60-120 cm with feet planted",hi-lo>60 and hi-lo<120 and slip<0.01,
+            string.format("swing=%.1f slip=%.3f",hi-lo,slip))
+    end
+    -- Walking a curve banks the deck toward the inside, never past 1.5 deg.
+    do
+        local bl=Loco.new(Loco.WAYPOINTS,Col.origin)
+        local most,sameSide,turning=0,0,0
+        for i=1,60*200 do
+            local yaw0=bl.worldYaw
+            Loco.step(bl,1/60,nil)
+            local rate=((bl.worldYaw-yaw0+180)%360-180)*60
+            most=math.max(most,math.abs(bl.bank))
+            if math.abs(rate)>2 then
+                turning=turning+1
+                if bl.bank*rate>0 then sameSide=sameSide+1 end
+            end
+        end
+        check("hull banks into turns",turning>0 and most>0.6 and most<=1.5 and sameSide/turning>0.8,
+            string.format("max=%.2f into=%d/%d",most,sameSide,turning))
+    end
     Loco.setKneel(kl,false)
     for i=1,360 do Loco.step(kl,1/60,nil) end
     check("colossus stands back up cleanly",kl.kneel<0.01 and kl.hipOrigin.Z>standHipZ-200,kl.hipOrigin.Z)
@@ -982,21 +1077,34 @@ do
 
         -- Deck-clearing steam purge cycles idle -> telegraph -> purge and strikes defenders.
         local pg=cm.hazards.purges[1]
-        pg.age=7.6
-        cm:tick(m5Player,yardPos,0.05,true,nil)
-        check("m5 steam purge telegraphs",pg.phase=="telegraph",pg.phase)
-        for _=1,42 do cm:tick(m5Player,yardPos,0.05,true,nil) end
-        check("m5 steam purge fires",pg.phase=="purge",pg.phase)
-
-        -- Overhead searchlight spots player & fires flak airburst.
-        local sl=cm.hazards.searchlights[1]
-        sl.los=true
-        sl.target=W.copy(yardPos)
-        sl.flakAt=0
-        sl.checkAt=cm.time+99
-        cm:tick(m5Player,yardPos,0.05,true,nil)
-        check("m5 searchlight locks and spawns flak",cm.hazards.spotted and #cm.hazards.flaks>=1,#cm.hazards.flaks)
-        for _=1,28 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        do
+            pg.age=7.6
+            local sl=cm.hazards.searchlights[1]
+            local warned,fired,flak,overlap=false,false,false,false
+            for frame=1,380 do
+                yardPos=cm:getDeckPoint(pg.off)
+                sl.los=true
+                sl.target=W.copy(yardPos)
+                sl.checkAt=cm.time+99
+                cm:tick(m5Player,yardPos,0.05,true,nil)
+                local n=(cm.boss.bellPhase=="windup" or cm.boss.bellBlastAge) and 1 or 0
+                for _,c in ipairs(cm.hazards.cranes) do
+                    if c.phase=="windup" or c.phase=="sweep" then n=n+1 end
+                end
+                for _,g in ipairs(cm.hazards.purges) do
+                    if g.phase=="telegraph" or g.phase=="purge" then n=n+1 end
+                end
+                if n+#cm.hazards.flaks>1 then overlap=true end
+                if frame==30 then check("boarding toll takes priority",cm.boss.bellPhase=="windup") end
+                if pg.phase=="telegraph" then warned=true end
+                if pg.phase=="purge" and warned then fired=true end
+                if #cm.hazards.flaks>0 then flak=true end
+                if fired and flak and #cm.hazards.flaks==0 then break end
+            end
+            check("yard attacks never overlap",not overlap)
+            check("m5 steam purge telegraphs then fires",fired)
+            check("m5 searchlight locks and spawns flak",flak)
+        end
         check("m5 flak airburst detonates cleanly",#cm.hazards.flaks==0,#cm.hazards.flaks)
 
         -- Dropped fortress cargo: shooting pin drops pod, crushes defenders, cracks hull plate.
@@ -1008,7 +1116,12 @@ do
         check("m5 cargo pin is shootable target",cm:isTarget(cargo.pin))
         cm:hit(m5Player,cargo.pin,40,"revolver")
         check("m5 cargo pin snaps and starts drop",cargo.dropped and cargo.falling)
-        for _=1,12 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        for _=1,23 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("cargo cannot crush defenders before reaching the deck",
+            cargo.falling and not plate.cracked and not fakeEnemy.actor["Is Dead?"])
+        for _=1,3 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("cargo lands within one step of the gravity prediction",
+            cargo.fallT>=math.sqrt(2*966/1225) and cargo.fallT<math.sqrt(2*966/1225)+.05)
         check("m5 cargo drop cracks hull plating & crushes defender",
             not cargo.falling and plate.cracked and cm.stats.platesCracked>=1 and fakeEnemy.actor["Is Dead?"]==true,
             tostring(plate.cracked).."/"..tostring(cm.stats.platesCracked))
@@ -1072,12 +1185,15 @@ do
 
         -- 1. Grapple-rip a leg crust cap -> stagger + cover-rip credit.
         local flAnkle=cm.legActors[1].ankle
+        cm:hit(m5Player,flAnkle.actor,10,"shotgun")
+        check("lock wound primes defensive vent",cm.legVent and cm.legVent.legIndex==1)
         local _,_,legPull=cm:mount(flAnkle.actor,nil,flAnkle.actor:K2_GetActorLocation())
         check("m6 leg ankle cap exposes grapple pull callback",type(legPull)=="function")
         local rippedLeg=false
         for _=1,12 do if legPull(m5Player,0.08,0.5,1) then rippedLeg=true break end end
         check("m6 grapple-ripping leg cap shatters it and staggers Colossus",
             rippedLeg and flAnkle.hp==0 and (cm.loco.staggerT or 0)>0 and (cm.stats.coversRipped or 0)>=1)
+        check("ripping lock interrupts its vent",not cm.legVent)
 
         -- 2. Grapple-rip Tracking Observatory cover & destroy core (disables fore searchlight + lists hull).
         local sysTrack=dm.byId.tracking
@@ -1208,6 +1324,9 @@ do
         local b1=cm.boilers[1]
         check("m8 boiler grate is a registered target with 120 hp",
             cm:isTarget(b1.grate) and b1.grateInfo and b1.grateInfo.hp==120,b1.grateInfo and b1.grateInfo.hp)
+        local mesh=b1.grate.StaticMeshComponent
+        function mesh:K2_SetRelativeLocation(off) self.plateOff=off end
+        function mesh:K2_SetRelativeRotation(rot) self.plateRot=rot end
         local breached=cm:hit(m5Player,b1.grate,45,"coil",nil,nil,0.85)
         check("m8 charged coil gun breaches exterior hull grate in 1 hit & tracks shortcut stat",
             breached and b1.breached and b1.grateInfo.hp==0 and (cm.stats.shortcutsBreached or 0)==1,
@@ -1218,6 +1337,8 @@ do
         cm:tick(m5Player,ductPos,0.05,false,nil)
         check("m8 breached interior steam duct launches rider upward (>=1900 cm/s)",
             m5Player.CharacterMovement.Velocity.Z>=1900,m5Player.CharacterMovement.Velocity.Z)
+        check("breached plate peels out and falls in hull space",
+            mesh.plateOff.Y>b1.grateOff.Y and mesh.plateOff.Z<b1.grateOff.Z and mesh.plateRot.Roll>0)
         -- Interactive flywheel spoke slingshot on rising side.
         b1.spokeAt=0
         local spokeRad=math.rad((b1.side*cm.time*28)%360)
@@ -1268,6 +1389,8 @@ do
         F.reset(p,colStage,false)
         check("m8 reset restores breached boiler grates & clears Living Wreckage",
             not b1.breached and b1.grateInfo.hp==120 and not co.wreckage and not cm.loco.wreckageActive)
+        check("reset re-seats the blast door and clears jet timers",
+            mesh.plateOff.Z==b1.grateOff.Z and mesh.plateRot.Roll==0 and not b1.plateAt and not b1.jetHitAt)
         local hudHunt,barHunt=HUD.format(mockState)
         check("m8 HUD formats Colossus hunt state with variant, systems, legs & boss bar",
             hudHunt:find("THE SCRAPE [STD]",1,true)~=nil and hudHunt:find("SYS 0/4",1,true)~=nil
@@ -1321,12 +1444,15 @@ do
                     ["Total Health"]=900,
                     ["Starting Health"]=900,
                     ["Is Dead?"]=false,
+                    ["Left Missile Launchers Health"]=650,
+                    ["Right Missile Launchers Health"]=650,
                     ["Has Left Missile Launcher been Destroyed?"]=false,
                     Mesh={IsValid=function() return true end},
                     CapsuleComponent={GetScaledCapsuleHalfHeight=function() return 180 end},
                     IsValid=function(s) return not s._destroyed end,
                     GetAddress=function(s) return s._addr end,
                     K2_GetActorLocation=function(s) return s._pos end,
+                    K2_SetActorLocationAndRotation=function(s,np) s._pos=W.copy(np) end,
                     K2_SetActorLocation=function(s,np) s._pos=W.copy(np) end,
                     K2_DestroyActor=function(s) s._destroyed=true end,
                     ["Take Damage"]=function(s,amt)
@@ -1346,11 +1472,143 @@ do
         end
         check("m9 titan mutator immediately deploys the Iron Warden",
             cm:cycleMutator(m5Player)=="titan" and cm.warden.spawned and cm.warden.alive and bossActor~=nil)
+        check("both launcher breaks fit within body health",
+            bossActor["Left Missile Launchers Health"]==math.floor(cm.warden.maxHp*.28+.5)
+            and bossActor["Right Missile Launchers Health"]==bossActor["Left Missile Launchers Health"])
+        do
+            local probe={time=cm.time,getHullFrame=function() return cm:getHullFrame() end}
+            local w=Warden.build(probe)
+            local target=cm:getDeckPoint(W.v(3950,4000,800))
+            local fired,bullets=0,0
+            local actor={IsValid=function() return true end,
+                K2_GetActorLocation=function() return cm:getDeckPoint(W.v(3950,1040,850)) end,
+                ["Use Missle Launcher"]=function() fired=fired+1 end,
+                ["Start using Machine Gun"]=function() bullets=bullets+1 end,
+                ["Is Staggered?"]=true}
+            w.spawned,w.alive,w.actor,w.attackIdx=true,true,actor,1
+            w.partsSeen.right=true
+            Warden.tick(m5Player,probe,target,.05)
+            check("stagger cannot consume an attack turn",w.attackIdx==1 and w.nextAttack==0 and fired==0)
+            actor["Is Staggered?"]=false
+            Warden.tick(m5Player,probe,target,.05)
+            check("left rack takes the next available turn",fired==1 and w.attackIdx==2)
+            w.partsSeen.right=nil
+            w.partsSeen.left=true
+            probe.time=probe.time+6
+            Warden.tick(m5Player,probe,target,.05)
+            check("right rack takes the next available turn",fired==2 and w.attackIdx==3)
+            w.partsSeen.right=true
+            w.attackIdx=1
+            probe.time=probe.time+6
+            Warden.tick(m5Player,probe,target,.05)
+            check("both broken racks leave the gun online",fired==2 and bullets==1)
+        end
         check("m9 HUD displays active mutator badge, Iron Warden HP & tactical callout banner",
             (function()
                 local h=HUD.format(mockState)
                 return h:find("STD+TITAN",1,true)~=nil and h:find("WARDEN 100%",1,true)~=nil and h:find("MUTATOR: TITAN",1,true)~=nil
             end)(),HUD.format(mockState))
+        do
+            local director=require("colossus_boss")
+            local target=cm:getDeckPoint(W.v(3600,1000,360))
+            cm.warden.nextAttack=0
+            cm.boss.bellAge=24
+            director.tick(cm,m5Player,target,true,0.05,nil)
+            Warden.tick(m5Player,cm,target,0.05)
+            check("Warden holds fire during toll",cm.boss.bellPhase=="windup" and not bossActor._mg)
+            for i=1,80 do
+                cm.time=cm.time+0.05
+                director.tick(cm,m5Player,target,false,0.05,nil)
+                Warden.tick(m5Player,cm,target,0.05)
+                if i==60 then check("Warden holds through recovery",not bossActor._mg) end
+            end
+            check("Warden gets one salvo after recovery",bossActor._mg==1 and cm.boss.threat.kind=="warden")
+            cm.boss.bellAge=24
+            director.tick(cm,m5Player,target,true,0.05,nil)
+            check("salvo delays next toll",cm.boss.bellPhase=="idle")
+            local oldFind=FindAllOf
+            local x=0
+            local shot={IsValid=function() return true end,GetAddress=function() return 7 end,
+                K2_GetActorLocation=function() return W.v(x,0,0) end}
+            FindAllOf=function(cls) return cls=="BP_Missile_Projectile_C" and {shot} or {} end
+            local function tickDirector(seconds)
+                cm.time=cm.time+seconds
+                director.tick(cm,m5Player,target,true,0.05,nil)
+            end
+            bossActor["Is Currently Updating Charge?"]=true
+            tickDirector(4)
+            check("native charge extends expired salvo",cm.boss.threat and cm.boss.threat.kind=="warden")
+            bossActor["Is Currently Updating Charge?"]=false
+            for i=1,5 do x=x+120 tickDirector(0.15) end
+            check("round in flight holds turn after charge",cm.boss.threat and cm.boss.threat.kind=="warden")
+            tickDirector(0.55)
+            check("hold through the gap between rounds",cm.boss.threat and cm.boss.threat.kind=="warden")
+            tickDirector(0.4)
+            check("spent round releases into recovery",not cm.boss.threat and cm.boss.recoverUntil>cm.time)
+            tickDirector(1)
+            check("toll resumes after flight",cm.boss.bellPhase=="windup")
+            bossActor["Is using Missle Launcher?"]=true
+            tickDirector(0.05)
+            check("native launch interrupts competing toll",cm.boss.threat.kind=="warden"
+                and cm.boss.bellPhase=="idle" and #cm.boss.bellSeams==0)
+            bossActor["Is using Missle Launcher?"]=false
+            bossActor["Is Firing Vertical Missiles?"]=true
+            tickDirector(0.1)
+            tickDirector(10)
+            check("stale vertical flag releases turn",not cm.boss.threat)
+            bossActor["Is Firing Vertical Missiles?"]=false
+            tickDirector(2)
+            local mark={IsValid=function() return true end,GetAddress=function() return 9 end,
+                K2_GetActorLocation=function() return W.v(500,0,0) end}
+            local marks={}
+            FindAllOf=function(cls) return cls=="BP_MissileStrike_C" and marks or {} end
+            bossActor["Is Firing Vertical Missiles?"]=true
+            tickDirector(0.1)
+            check("vertical launch claims turn",cm.boss.threat and cm.boss.threat.kind=="warden")
+            bossActor["Is Firing Vertical Missiles?"]=false
+            marks={mark}
+            for i=1,6 do tickDirector(0.5) end
+            check("strike marker holds turn after flag clears",cm.boss.threat and cm.boss.threat.kind=="warden")
+            -- A second marker can appear shortly before the first times out.
+            local late={IsValid=function() return true end,GetAddress=function() return 10 end}
+            marks={mark,late}
+            for i=1,5 do tickDirector(.5) end
+            check("each strike marker holds its own fuse",cm.boss.threat and cm.boss.threat.kind=="warden")
+            for i=1,4 do tickDirector(.5) end
+            check("spent registered markers release the director",not (cm.boss.threat and cm.boss.threat.kind=="warden"))
+            marks={}
+            tickDirector(0.2)
+            tickDirector(1)
+            check("cleared strike releases turn",not (cm.boss.threat and cm.boss.threat.kind=="warden"))
+            -- Native strike markers miss the dynamic deck; seat them on it.
+            local moved,attached=nil,false
+            local lost={IsValid=function() return true end,GetAddress=function() return 11 end,
+                K2_GetActorLocation=function() return W.v(0,0,0) end,
+                K2_SetActorLocation=function(_,at) moved=at end,
+                K2_AttachToActor=function() attached=true end}
+            FindAllOf=function(cls) return cls=="BP_MissileStrike_C" and {lost} or {} end
+            local oldHit,oldName=W.hit,FName
+            FName=FName or function(x) return x end
+            W.hit=function(_,a,b) return W.v(a.X,a.Y,6650) end
+            local wd=cm.warden
+            wd.strikeScanUntil=cm.time+5
+            Warden.seatStrikes(m5Player,cm,wd,bossActor,W.v(-30000,45000,6700))
+            W.hit,FName=oldHit,oldName
+            check("strike marker lost at origin is seated on deck near player",moved and math.abs(moved.X+30000)<=700
+                and math.abs(moved.Y-45000)<=700 and math.abs(moved.Z-6652)<1)
+            check("seated marker rides the hull",attached or not W.valid(cm.hullRoot))
+            local gone=false
+            lost.K2_DestroyActor=function() gone=true end
+            FName=FName or function(x) return x end
+            for i=1,12 do
+                cm.time=cm.time+1
+                Warden.seatStrikes(m5Player,cm,wd,bossActor,W.v(-30000,45000,6700))
+            end
+            FName=oldName
+            check("stale strike marker is cleared after its fuse window",gone)
+            wd.strikeScanUntil=nil
+            FindAllOf=oldFind
+        end
         -- 2. Warden hit routing, part break, stagger & Overdrive Surge defeat reward
         check("m9 Colossus:isTarget recognizes live Iron Warden",cm:isTarget(bossActor))
         local crownBefore=cm.dismantle.crownCore.hp
@@ -1422,15 +1680,72 @@ do
             and cm.dismantle.byId.cooling.coverOpen and cm.dismantle.byId.cooling.hp<coolBefore
             and (bf.surgeUntil or 0)>cm.time,
             string.format("hp=%d->%d",coolBefore,cm.dismantle.byId.cooling.hp))
+        do
+            local sys=cm.dismantle.byId.cooling
+            check("surviving Cooling core reports remaining pressure damage",
+                not sys.destroyed and cm.bannerText:find("COOLING CORE "..math.ceil(100*sys.hp/sys.maxHp).."%",1,true))
+            local Z=require("colossus_zone2")
+            local probe={time=bf.overloadAt,boilers={{side=1,hub=bf.hub,vent=bf.vent,shortcutVent=bf.shortcutVent,overloadAt=bf.overloadAt}}}
+            local hp,hr=cm:getHullFrame()
+            for _,pair in ipairs({{0,0},{2.25,45},{4.5,90},{7,90}}) do
+                probe.time=bf.overloadAt+pair[1]
+                Z.move(probe,hp,hr,false,function() end)
+                check("surge flywheel phase at "..pair[1],
+                    math.abs(probe.boilers[1].wheelAngle-(28*probe.time+pair[2])%360)<.001)
+            end
+        end
         -- Summit Great Bell resonance damages exposed Crown Core & enters 8s cooldown
         Dismantle.exposeCrown(m5Player,cm)
+        do
+            local oldHit=W.hit
+            local eye,dir=W.v(0,0,0),W.v(1,0,0)
+            local surface,range=cm.zone4.summitBell
+            W.hit=function(_,a,b)
+                range=b.X-a.X
+                return b,nil,surface
+            end
+            local _,bell=cm:traceBell(p,eye,dir)
+            check("aimed casting trace reaches fore corner",bell==surface and range==5600)
+            surface=cm.zone4.summit
+            check("bridge cover stops aimed toll",not cm:traceBell(p,eye,dir))
+            surface=cm.dismantle.crownCore.actor
+            check("aimed toll grants no extended core damage",not cm:traceBell(p,eye,dir))
+            surface=cm.zone4.bow
+            cm.impervious=true
+            check("no aimed toll in Impervious",not cm:traceBell(p,eye,dir))
+            cm.impervious=false
+            W.hit=oldHit
+        end
         local crownHpBefore=cm.dismantle.crownCore.hp
+        local dais=cm:getDeckPoint(W.v(-400,-700,6850))
+        local function guardAt(distance)
+            return {actor=setmetatable({_pos=W.add(dais,W.v(distance,0,0)),_hp=300,
+                ["Is Dead?"]=false,_launched=false},{__index=fakeEnemy.actor})}
+        end
+        local edge,outside=guardAt(2200),guardAt(2201)
+        E.state=function() return {enemies={edge,outside}} end
         local bellOk=cm:hit(m5Player,cm.zone4.summitBell,50,"revolver")
         local bellCd=cm:hit(m5Player,cm.zone4.summitBell,50,"revolver")
+        E.state=origState
+        check("summit launches survivor at 22 m once",edge.actor._hp==120 and edge.actor._launched.Z>0)
+        check("summit stops beyond 22 m",outside.actor._hp==300 and not outside.actor._launched)
         check("gameplay Summit Great Bell resonance shakes exposed Crown Core & respects cooldown",
             bellOk==true and bellCd==false and cm.dismantle.crownCore.hp<crownHpBefore
             and (cm.stats.bellTolls or 0)==1,
             string.format("crown=%d->%d",crownHpBefore,cm.dismantle.crownCore.hp))
+        cm:applyTransforms(false)
+        check("summit band dark while cooling",cm.zone4.swinging and not cm.zone4.bandLit and cm.zone4.coreKick==cm.time)
+        check("cast bronze shares the cooldown",cm:isTarget(cm.zone4.bow) and cm:isTarget(cm.zone4.waist)
+            and not cm:hit(m5Player,cm.zone4.bow,50,"revolver"))
+        cm.summitBellAt=cm.time
+        cm:applyTransforms(false)
+        check("summit band relights at rest",cm.zone4.bandLit and not cm.zone4.swinging and not cm.zone4.coreKick)
+        cm.lastPlayerPos=cm:getDeckPoint(W.v(-4600,-700,6900))
+        cm:hit(m5Player,cm.dismantle.crownCore.actor,10,"revolver")
+        check("direct hit rocks core independently",cm.zone4.coreRock and cm.zone4.coreRock.pv<0 and not cm.zone4.coreKick)
+        cm.stepDt=1/60
+        for n=1,150 do cm:applyTransforms(false) end
+        check("crown settles after direct hit",not cm.zone4.coreRock)
         -- Phase-aware HUD shows live objective guidance for Crown Exposed & Dorsal Systems
         local hudCrown=HUD.format({time=cm.time,course=colStage})
         check("gameplay HUD displays Crown Summit objective & bell hint when exposed",
@@ -1451,34 +1766,95 @@ do
             and cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
             string.format("actors=%d movers=%d",cm.spawnedActors,cm.lastMovingRoots))
         -- Bow Eye charges & fires when player is in front of prow; shooting out lens blinds & staggers
-        local bowFront=cm:getDeckPoint(W.v(11000,0,-400))
+        -- The pilot glass sits 227 cm down the 0.32 rad sounder axis.
+        local face=W.v(6600+3470+227*math.cos(.32),0,-656-227*math.sin(.32))
+        check("Eye target follows the prow glass",W.len(W.add(cm.boss.eyeOff,face,-1))<1)
+        -- Stay outside the 9 m minimum firing distance after moving the lens.
+        local bowFront=cm:getDeckPoint(W.add(face,W.v(3200,0,-800)))
+        do
+            local function step(pos,n)
+                for _=1,n do cm.time=cm.time+0.1 Boss.tick(cm,m5Player,pos,true,0.1,nil) end
+            end
+            local b=cm.boss
+            local deck=cm:getDeckPoint(W.v(3600,1000,360))
+            local trace=W.hit
+            step(bowFront,14)
+            check("new approach draws a prompt charge",b.eyePhase=="charge")
+            local age=b.eyeAge
+            W.hit=function() return deck end
+            step(bowFront,1)
+            check("cover pauses lock",b.eyeAge==age and #b.eyeRing==0)
+            step(bowFront,2)
+            check("sustained cover drops lock",b.eyePhase=="idle" and not b.eyeTarget)
+            W.hit=trace
+            cm:hit(m5Player,b.eyeActor,5,"shotgun")
+            check("shot contracts iris",b.eyeRecoil and b.eyeRecoil.strength>0)
+            step(bowFront,3)
+            check("lens shot provokes fresh charge",b.eyePhase=="charge" and b.eyeAge<0.2)
+            step(bowFront,21)
+            check("provoked eye still needs full charge",b.eyePhase=="fire")
+            check("iris settles before discharge",not b.eyeRecoil)
+            W.hit=function() return deck end
+            step(bowFront,1)
+            W.hit=trace
+            check("cover stops discharge",b.eyePhase=="idle" and #b.eyeBeam==0)
+            step(bowFront,16)
+            step(deck,1)
+            check("boarding breaks eye lock",b.eyePhase=="idle" and not b.eyeTarget)
+            step(deck,20)
+            check("first boarding prompts toll",b.bellPhase=="windup")
+            b.bellAge=2.35
+            cm.dismantle.broken=1
+            step(deck,1)
+            check("sabotage cancels imminent toll",b.bellPhase=="idle" and #b.bellSeams==0 and not b.bellBlastAge)
+            step(deck,20)
+            check("bell answers sabotage after stagger",b.bellPhase=="windup")
+            F.reset(p,colStage,false)
+            local sl=cm.hazards.searchlights[1]
+            sl.los,sl.checkAt,sl.flakAt,sl.target=true,cm.time+5,0,W.copy(deck)
+            cm:tick(m5Player,deck,0.05,true,nil)
+            check("single flak fuse armed",#cm.hazards.flaks==1)
+            m5Tools["Current Player Health"]=100
+            cm.hazards.flaks[1].age=1.14
+            cm.dismantle.broken=1
+            cm:tick(m5Player,deck,0.05,true,nil)
+            check("sabotage cancels flak before impact",#cm.hazards.flaks==0 and not b.threat and b.recoverUntil>cm.time and m5Tools["Current Player Health"]==100)
+            F.reset(p,colStage,false)
+        end
         cm.boss.eyeAge=12.0
         cm:tick(m5Player,bowFront,0.1,true,nil)
         cm:tick(m5Player,bowFront,0.1,true,nil)
         check("boss Bow Eye enters charge telegraph with visible ground scorch ring",
-            cm.boss.eyePhase=="charge" and cm.boss.eyeRing.actor~=nil,cm.boss.eyePhase)
+            cm.boss.eyePhase=="charge" and #cm.boss.eyeRing==12,cm.boss.eyePhase)
         local hudEye=HUD.format({time=cm.time,course=colStage})
         check("boss HUD surfaces urgent Bow Eye telegraph alert",
             hudEye:find("BOW EYE CHARGING",1,true)~=nil,hudEye)
         cm:hit(m5Player,cm.boss.eyeActor,200,"coil",nil,nil,0.9)
         check("boss shattering Bow Eye blinds fore beam, clears ring & updates stat",
-            cm.boss.eyeBlinded and cm.stats.bowEyeBlinded==true and cm.boss.eyeRing.actor==nil)
-        -- Great Bell Toll: windup -> contracting deck ring -> airborne dodge grants +35% Overdrive DMG window!
+            cm.boss.eyeBlinded and cm.stats.bowEyeBlinded==true and #cm.boss.eyeRing==0)
+        -- Great Bell Toll: windup -> split seams -> airborne dodge grants +35% Overdrive DMG window!
         F.reset(p,colStage,false)
         local onDeckPos=cm:getDeckPoint(W.v(3600,1000,360))
         cm.boss.bellAge=23.0
         cm:tick(m5Player,onDeckPos,0.1,true,nil)
         cm:tick(m5Player,onDeckPos,0.1,true,nil)
-        check("boss Great Bell enters windup telegraph with contracting floor warning ring",
-            cm.boss.bellPhase=="windup" and cm.boss.bellRing.actor~=nil,cm.boss.bellPhase)
+        check("boss Great Bell enters windup telegraph with split deck seams",
+            cm.boss.bellPhase=="windup" and #cm.boss.bellSeams==8 and #cm.boss.bellLips==8,cm.boss.bellPhase)
         local hudBell=HUD.format({time=cm.time,course=colStage})
         check("boss HUD surfaces urgent Great Bell airborne warning",
-            hudBell:find("GREAT BELL TOLL",1,true)~=nil,hudBell)
-        -- Advance past 2.4s windup while AIRBORNE (ground=false) -> clean dodge + Overdrive + expanding blast ring!
+            hudBell:find("KEEL BELL TOLL",1,true)~=nil,hudBell)
+        -- Advance past 2.4s windup while AIRBORNE (ground=false) -> clean dodge + Overdrive!
+        local foot=cm.boss.bellFoot
+        cm:tick(m5Player,W.add(onDeckPos,W.v(0,0,500)),0.1,false,nil)
+        check("jump leaves seams on deck",cm.boss.bellFoot==foot)
         for _=1,25 do cm:tick(m5Player,onDeckPos,0.1,false,nil) end
         check("boss dodging Great Bell airborne grants +35% Overdrive window & dodge stat",
             Boss.overdriveMultiplier(cm)>1.3 and (cm.stats.bellDodges or 0)>=1,
             Boss.overdriveMultiplier(cm))
+        check("toll clears seams immediately",#cm.boss.bellSeams==0 and #cm.boss.bellLips==0)
+        cm.boss.bellAge=23
+        cm:tick(m5Player,cm:getDeckPoint(W.v(0,0,-2000)),0.1,true,nil)
+        check("keel cannot trigger deck toll",cm.boss.bellPhase=="idle")
         -- Stern Exhaust Turbine Jetwash launches player upward & aft
         local sternPos=cm:getDeckPoint(W.v(-10600,0,-700))
         m5Player.CharacterMovement.Velocity=W.v(0,0,0)

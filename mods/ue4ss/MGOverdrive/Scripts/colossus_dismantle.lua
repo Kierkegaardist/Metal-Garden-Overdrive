@@ -33,9 +33,9 @@ local SYSTEM_SPECS={
     },
     {
         id="cooling",name="Cooling Furnaces",
-        off=v(2350,-2850,560),coreSize=v(400,320,360),
-        coverOff=v(2350,-2640,560),coverSize=v(440,60,380),
-        pinOff=v(2350,-2570,790),pinSize=v(120,120,120),
+        off=v(2350,3030,560),coreSize=v(400,320,360),
+        coverOff=v(2350,2820,560),coverSize=v(440,60,380),
+        pinOff=v(2350,2750,790),pinSize=v(120,120,120),
         protect="pin",hp=200,pinHp=40,
         listPitch=-0.6,listRoll=-1.6,
     },
@@ -48,9 +48,9 @@ local SYSTEM_SPECS={
     },
     {
         id="drive",name="Drive Turbines",
-        off=v(-2350,2850,560),coreSize=v(400,320,360),
-        coverOff=v(-2350,2640,560),coverSize=v(440,60,380),
-        pinOff=v(-2350,2570,790),pinSize=v(120,120,120),
+        off=v(-2350,-3030,560),coreSize=v(400,320,360),
+        coverOff=v(-2350,-2820,560),coverSize=v(440,60,380),
+        pinOff=v(-2350,-2750,790),pinSize=v(120,120,120),
         protect="pin",hp=220,pinHp=40,
         listPitch=1.1,listRoll=1.3,
     },
@@ -104,7 +104,17 @@ function D.build(m,p,fixed)
             pinInfo.kind="sys_pin"
         end
 
-        local beacon=count(fixed(add(spec.off,v(0,0,260)),v(120,120,120),"beacon"))
+        local beacon
+        if m.frameKit then
+            local hp,hr=m:getHullFrame()
+            local rot={Yaw=spec.off.Y<0 and 90 or -90,Pitch=0,Roll=0}
+            local frame=count(m.spawnPart("frame",m:getDeckPoint(spec.off),L.composeRot(hr,rot),nil,"iron",false))
+            m:attachToHull(frame,spec.off,rot)
+            frame:SetActorScale3D(v(math.abs(spec.coverOff.Y-spec.off.Y)/230,spec.coverSize.X/380,
+                (spec.off.Z-(spec.pinOff and 350 or 800))/260))
+        else
+            beacon=count(fixed(add(spec.off,v(0,0,260)),v(120,120,120),"beacon"))
+        end
 
         local sys={
             id=spec.id,name=spec.name,spec=spec,off=spec.off,
@@ -167,6 +177,60 @@ local function updateHullDamageState(m)
     dm.overdrive=((m.config and m.config.power) or 1.0)+0.15*dm.broken+(dm.crownExposed and 0.25 or 0)
 end
 
+-- Local +X is the service face. Move the actual door about the
+-- outboard hinge, so the grapple rides the deflecting steel.
+local function doorPose(sys,angle)
+    local spec=sys.spec
+    local yaw=spec.off.Y<0 and 90 or -90
+    local rad=math.rad(angle)
+    local arm=spec.coverSize.X/2
+    local off=L.localToWorld(v(arm*math.sin(rad),arm*(1-math.cos(rad)),0),spec.coverOff,{Yaw=yaw})
+    local c=sys.cover.StaticMeshComponent
+    c:K2_SetRelativeLocation(off,false,{},true)
+    c:K2_SetRelativeRotation({Pitch=0,Yaw=yaw+angle,Roll=0},false,{},true)
+    sys.angle=angle
+end
+
+local function drumPose(sys,travel)
+    local c=sys.core.StaticMeshComponent
+    local side=sys.off.Y<0 and 1 or -1
+    c:K2_SetRelativeLocation(add(sys.off,v(0,-side*travel,0)),false,{},true)
+    c:K2_SetRelativeRotation({Pitch=0,Yaw=side*90,Roll=travel*0.8},false,{},true)
+end
+
+local function actuate(m,sys)
+    if not m.serviceKit then return end
+    local angle=0
+    if sys.openAt then
+        local t=math.max(0,m.time-sys.openAt)/sys.duration
+        local u=math.min(1,t)
+        local travel=u*u*(3-2*u)
+        local tail=math.max(0,t-1)
+        angle=sys.fromAngle+(156-sys.fromAngle)*travel+15*math.sin(5*tail)*math.exp(-3.6*tail)
+        if t>=3 then angle=156 sys.openAt=nil end
+    elseif sys.coverOpen then
+        angle=156
+    else
+        local pull=math.min(1,sys.ripProgress/D.RIP_TIME)
+        angle=17*pull*pull
+        if sys.rattle then
+            local t=m.time-sys.rattle
+            angle=angle-sys.force*math.sin(31*t)*math.exp(-10*t)
+            if t>.55 then sys.rattle=nil end
+        end
+    end
+    if angle~=(sys.angle or 0) then doorPose(sys,angle) end
+    if sys.stroke and not sys.destroyed then
+        local t=m.time-sys.stroke
+        if t>=.85 then
+            sys.stroke=nil
+            drumPose(sys,0)
+        else
+            drumPose(sys,sys.kick*math.sin(17*t)*math.exp(-6*t))
+        end
+    end
+end
+
 function D.openCover(p,m,sys,source)
     if not sys or sys.coverOpen then return false end
     sys.coverOpen=true
@@ -175,7 +239,13 @@ function D.openCover(p,m,sys,source)
         sys.coverInfo.hp=0
         sys.coverInfo.revision=(sys.coverInfo.revision or 0)+1
     end
-    hide(sys.cover,true)
+    if m.serviceKit then
+        sys.openAt=m.time
+        sys.fromAngle=sys.angle or 0
+        sys.duration=source=="grapple" and .39 or .32
+    else
+        hide(sys.cover,true)
+    end
     enableCol(sys.cover,false)
     if sys.pin and not sys.pinSnapped then
         sys.pinSnapped=true
@@ -295,6 +365,8 @@ function D.hit(p,m,part,damage,weapon,point,charge)
         local sys=part.obj
         if not sys or sys.coverOpen then return false end
         local wp=point or m:getDeckPoint(sys.spec.coverOff)
+        sys.rattle=m.time
+        sys.force=math.min(3,damage*.06)
         if coilPiercing then
             -- Charged coil gun pierces straight through armor covers into the core behind!
             part.hp=math.max(0,part.hp-damage*0.85)
@@ -321,6 +393,9 @@ function D.hit(p,m,part,damage,weapon,point,charge)
     elseif part.kind=="sys_core" then
         local sys=part.obj
         if not sys or sys.destroyed then return false end
+        local remaining=sys.stroke and math.max(0,1-(m.time-sys.stroke)*16) or 0
+        sys.stroke=m.time
+        sys.kick=math.min(42,(sys.kick or 0)*remaining+damage*mult*.58)
         sys.hp=math.max(0,sys.hp-damage*mult)
         part.hp=sys.hp
         local wp=point or m:getDeckPoint(sys.off)
@@ -337,6 +412,22 @@ function D.hit(p,m,part,damage,weapon,point,charge)
         core.hp=math.max(0,core.hp-damage*mult)
         part.hp=core.hp
         local wp=point or m:getDeckPoint(core.off)
+        if core.hp>0 and weapon~="bell" and m.zone4 then
+            -- Tip away from the shooter, including shots from either stair.
+            -- Add momentum to the current rock instead of restarting it.
+            local source=m.lastPlayerPos or wp
+            local q=L.worldToLocal(source,m:getHullFrame())
+            local x,y=q.X-core.off.X,q.Y-core.off.Y
+            local radius=math.sqrt(x*x+y*y)
+            if radius<1 then x,y,radius=1,0,1 end
+            local kick=m.zone4.coreRock or {pitch=0,roll=0,pv=0,rv=0}
+            local impulse=math.min(80,damage*mult*0.9)/radius
+            kick.pv=kick.pv+x*impulse
+            kick.rv=kick.rv-y*impulse
+            local limit=math.max(1,math.sqrt(kick.pv^2+kick.rv^2)/88)
+            kick.pv,kick.rv=kick.pv/limit,kick.rv/limit
+            m.zone4.coreRock=kick
+        end
         W.vfx(p,"mechDmg",wp,1.5)
         W.fxAt(p,"mechDamage",wp,0.75,0.85,"crown_hit")
         if m.feedbackHit then m:feedbackHit(p,wp,"CROWN CORE",core.hp,core.maxHp,coilPiercing or core.hp<=0) end
@@ -448,6 +539,7 @@ function D.tick(m,p,dt)
     local dm=m.dismantle
     if not dm or dt<=0 then return end
     for _,sys in ipairs(dm.systems) do
+        actuate(m,sys)
         if sys.destroyed then
             if m.time>=(sys.vfxAt or 0) then
                 sys.vfxAt=m.time+1.35
@@ -485,6 +577,11 @@ function D.reset(m)
         sys.maxHp=sHp
         sys.hp=sHp
         sys.destroyed=false
+        if m.serviceKit then
+            if sys.angle then doorPose(sys,0) end
+            if sys.stroke then drumPose(sys,0) end
+        end
+        sys.openAt,sys.rattle,sys.stroke=nil,nil,nil
         sys.coverOpen=false
         sys.ripProgress=0
         sys.pinSnapped=false

@@ -12,6 +12,52 @@ local function enableCol(a,flag)
     if W.valid(a) and a.SetActorEnableCollision then a:SetActorEnableCollision(flag) end
 end
 
+-- Hull-relative motion keeps the steel registered even during a stagger.
+local function plate(b,depth,drop,roll)
+    local c=b.grate.StaticMeshComponent
+    local off=b.grateOff
+    c:K2_SetRelativeLocation(v(off.X,off.Y+b.side*depth,off.Z-drop),false,{},true)
+    local rot=b.castDoor and {Pitch=-roll,Yaw=b.side*90,Roll=0} or {Pitch=0,Yaw=0,Roll=b.side*roll}
+    c:K2_SetRelativeRotation(rot,false,{},true)
+    b.grateAngle=roll
+end
+
+local function movePlate(b,now)
+    if not b.plateAt then return end
+    local t=math.max(0,now-b.plateAt)
+    if b.breached then
+        -- Shear the dogs, buckle out, then drop clear under gravity.
+        if t>=2.4 then
+            hide(b.grate,true)
+            b.plateAt=nil
+            return
+        end
+        local release=1-math.exp(-7*t)
+        plate(b,205*release+115*t,490*t*t+100*t,26*release+52*t)
+    elseif t<0.7 then
+        local deflection=b.stroke*math.sin(24*t)*math.exp(-7*t)
+        plate(b,-deflection,0,deflection*.16)
+    else
+        plate(b,0,0,0)
+        b.plateAt=nil
+    end
+end
+
+-- Integrate a smooth pulse of excess speed analytically. The wheel
+-- retains its extra travel when the surge ends, even across a hitch.
+local function wheelAngle(b,now)
+    local u=b.overloadAt and math.min(1,math.max(0,(now-b.overloadAt)/4.5)) or 0
+    return b.side*(28*now+90*(u-math.sin(2*math.pi*u)/(2*math.pi)))%360
+end
+
+local function stem(b,travel)
+    local c=b.valve.StaticMeshComponent
+    local off=b.valveOff
+    c:K2_SetRelativeLocation(v(off.X,off.Y+b.side*travel,off.Z),false,{},true)
+    c:K2_SetRelativeRotation({Pitch=0,Yaw=b.side*90,Roll=travel*.82},false,{},true)
+    b.travel=travel
+end
+
 function Z.breachGrate(p,m,b,source,wp)
     if not b or b.breached then return false end
     b.breached=true
@@ -19,7 +65,7 @@ function Z.breachGrate(p,m,b,source,wp)
         b.grateInfo.hp=0
         b.grateInfo.revision=(b.grateInfo.revision or 0)+1
     end
-    hide(b.grate,true)
+    b.plateAt=m.time or 0
     enableCol(b.grate,false)
     -- Reveal the glowing interior pressure valve inside the breached boiler chamber!
     if b.valve and not b.valveBlown then
@@ -47,6 +93,8 @@ function Z.hitGrate(p,m,part,damage,weapon,point,charge)
     -- Charged coil gun blows open the exterior hull grate in one shot; other weapons chip it down.
     local mult=coilPiercing and 4.0 or 0.75
     part.hp=math.max(0,part.hp-damage*mult)
+    b.plateAt=m.time or 0
+    b.stroke=math.min(29,damage*.65)
     local wp=point or m:getDeckPoint(b.grateOff)
     W.vfx(p,"sparks",wp,1.15)
     W.fxAt(p,"ring",wp,1.25,0.65,"boiler_grate_hit_"..b.side)
@@ -62,6 +110,8 @@ end
 function Z.blowValve(p,m,b,source,wp)
     if not b or b.valveBlown then return false end
     b.valveBlown=true
+    b.struckAt=nil
+    b.overloadAt=m.time or 0
     b.surgeUntil=(m.time or 0)+4.5
     if b.valveInfo then
         b.valveInfo.hp=0
@@ -82,16 +132,20 @@ function Z.blowValve(p,m,b,source,wp)
     -- Route internal pressure detonation straight into Cooling (fore) or Drive (aft) system!
     local targetId=(b.side==1) and "cooling" or "drive"
     local dm=m.dismantle
-    if dm and dm.byId and dm.byId[targetId] and not dm.byId[targetId].destroyed then
+    local sys=dm and dm.byId and dm.byId[targetId]
+    local intact=sys and not sys.destroyed
+    if intact then
         local Dismantle=require("colossus_dismantle")
-        local sys=dm.byId[targetId]
         if not sys.coverOpen then Dismantle.openCover(p,m,sys,"boiler_valve") end
         if sys.coreInfo and sys.coreInfo.hp>0 then
-            Dismantle.hit(p,m,sys.coreInfo,110*((m.damageDealtMult) or 1.0),"boiler_valve",pos,0)
+            Dismantle.hit(p,m,sys.coreInfo,110*((m.damageDealtMult) or 1.0),"boiler_valve",m:getDeckPoint(sys.off),0)
         end
     end
-    if m.announce then
-        m:announce("BOILER OVERLOADED FROM INSIDE — UPDRAFT SURGING!",4.0)
+    -- Preserve the system kill or Crown exposure announcement.
+    if m.announce and not (intact and sys.destroyed) then
+        local state=intact and string.format("%s CORE %d%%",string.upper(targetId),math.ceil(100*sys.hp/sys.maxHp))
+            or "BOILER VENTED"
+        m:announce(state.." — UPDRAFT SURGING!",4.0)
     end
     print(string.format("[Colossus] interior boiler pressure valve blown (%s) via %s\n",b.side==1 and "fore" or "aft",source or "weapon"))
     return true
@@ -102,6 +156,8 @@ function Z.hitValve(p,m,part,damage,weapon,point,charge)
     if not b or b.valveBlown or not b.breached then return false end
     local coilPiercing=weapon=="coil" and (charge or 0)>=0.45
     part.hp=math.max(0,part.hp-damage*(coilPiercing and 1.5 or 1.0))
+    b.struckAt=m.time
+    b.recoil=math.min(34,damage*.85)
     local wp=point or m:getDeckPoint(b.valveOff)
     W.vfx(p,"sparks",wp,1.4)
     W.vfx(p,"steam",wp,1.5)
@@ -116,6 +172,10 @@ end
 function Z.reset(m)
     local hpScale=(m.config and m.config.hpScale) or 1.0
     for _,b in ipairs(m.boilers or {}) do
+        if b.travel then stem(b,0) end
+        b.struckAt,b.jetHitAt,b.jetFxAt,b.grateFxAt=nil,nil,nil,nil
+        if b.grateAngle then plate(b,0,0,0) end
+        b.plateAt,b.overloadAt,b.wheelAngle=nil,nil,nil
         b.breached=false
         b.valveBlown=false
         b.surgeUntil=0
@@ -153,9 +213,9 @@ function Z.build(m,p,keep,fixed,linked)
             side=s,
             vent=at(-1100,5100,-3260),
             hub=at(-1820,3910,-1630),
-            grateOff=at(-2600,3520,-2800),
-            shortcutVent=at(-2600,3080,-2860),
-            valveOff=at(-2600,2720,-2320),
+            grateOff=at(-2780,5060,-2440),
+            shortcutVent=at(-2780,4660,-2860),
+            valveOff=at(-2780,4320,-2320),
             breached=false,
             valveBlown=false,
             surgeUntil=0,
@@ -204,24 +264,32 @@ function Z.build(m,p,keep,fixed,linked)
         gInfo.kind="boiler_grate"
         gInfo.obj=b
         b.grate=grate
+        b.castDoor=m.serviceKit
+        -- The guides carry the blast door down to the nave, leaving the jet open above.
+        for _,k in ipairs({-1,1}) do
+            fixed(at(-2780+k*460,5060,-2470),v(94,172,1840),"metalBeam")
+            fixed(at(-2780+k*460,5150,-2210),v(48,18,360),"oxide")
+        end
+        fixed(at(-2780,5060,-1930),v(924,148,108),"metalBlack")
+        fixed(at(-2780,4170,-2140),v(310,134,1440),"pipe")
         b.grateInfo=gInfo
         -- Warm amber furnace bleed light right behind the exterior grate so players spot the breachable entrance!
-        local gLamp=keep(W.lamp(p,L.localToWorld(at(-2600,3680,-2800),hp,hr),{R=1.0,G=0.44,B=0.06,A=1},2400,22000))
+        local gLamp=keep(W.lamp(p,L.localToWorld(at(-2780,5300,-2420),hp,hr),{R=1.0,G=0.44,B=0.06,A=1},2400,22000))
         if W.valid(gLamp) and gLamp.K2_AttachToActor then
             gLamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
         end
         b.grateLamp=gLamp
-        fixed(at(-2600,3080,-2920),v(1040,760,84),"grate","shortcut_duct"..tag)
-        fixed(at(-2600,3080,320),v(960,820,92),"deck","shortcut_exit"..tag)
+        fixed(at(-2780,4660,-2920),v(1040,760,84),"grate","shortcut_duct"..tag)
+        fixed(at(-2780,3880,320),v(960,820,92),"deck","shortcut_exit"..tag)
         -- Playable Interior Boiler Cavern: staggered mid-shaft catwalk galleries + warm furnace lamp
         -- so breaching the grate puts the player inside a lit, navigable vertical engine room (0 movers).
-        fixed(at(-2240,2760,-1820),v(480,440,64),"grate","boiler_catwalk_lo"..tag)
-        fixed(at(-2960,2760,-820),v(480,440,64),"grate","boiler_catwalk_hi"..tag)
-        local intLamp=keep(W.lamp(p,L.localToWorld(at(-2600,2820,-1650),hp,hr),{R=1.0,G=0.34,B=0.05,A=1},2600,16500))
+        fixed(at(-2190,4250,-1820),v(480,440,64),"grate","boiler_catwalk_lo"..tag)
+        fixed(at(-3390,4320,-820),v(480,440,64),"grate","boiler_catwalk_hi"..tag)
+        local intLamp=keep(W.lamp(p,L.localToWorld(at(-2780,4480,-1650),hp,hr),{R=1.0,G=0.34,B=0.05,A=1},2600,16500))
         intLamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
         b.intLamp=intLamp
         -- Interior pressurized boiler valve: revealed inside the breached chamber (0 extra movers).
-        local valve=fixed(b.valveOff,v(180,180,260),"beacon","boiler_valve"..tag,nil,true)
+        local valve=fixed(b.valveOff,v(294,190,322),"beacon","boiler_valve"..tag,nil,true)
         local vInfo=m.tracked[valve:GetAddress()]
         vInfo.hp=90
         vInfo.maxHp=90
@@ -237,7 +305,17 @@ end
 
 function Z.move(m,hp,hr,teleport,place)
     for _,b in ipairs(m.boilers) do
-        place(b.gear,L.localToWorld(b.hub,hp,hr),L.composeRot(hr,{Pitch=b.side*m.time*28%360}),teleport)
+        movePlate(b,m.time)
+        if b.castDoor and b.breached and not b.valveBlown then
+            local t=b.struckAt and m.time-b.struckAt or 1
+            if t>=.65 then b.struckAt=nil end
+            local pull=math.min(1,(b.valveInfo.ripProgress or 0)*2)
+            local kick=b.struckAt and b.recoil*math.sin(21*t)*math.exp(-6*t) or 0
+            local travel=66*pull-kick
+            if travel~=(b.travel or 0) then stem(b,travel) end
+        end
+        b.wheelAngle=wheelAngle(b,m.time)
+        place(b.gear,L.localToWorld(b.hub,hp,hr),L.composeRot(hr,{Pitch=b.wheelAngle}),teleport)
         b.previous=not teleport and b.world or nil
         b.world=L.localToWorld(b.vent,hp,hr)
         b.shortPrev=not teleport and b.shortWorld or nil
@@ -296,7 +374,7 @@ function Z.tick(m,p,pos,dt,runState)
             -- Rhythmic horizontal steam cross-jet inside the breached chamber before valve is blown.
             if not b.valveBlown then
                 local cyc=(m.time+(b.side==1 and 0 or 2.5))%5.5
-                local jetBase=W.add(b.shortcutVent,v(0,-140,720))
+                local jetBase=W.add(b.shortcutVent,v(0,-140*b.side,720))
                 local jetWp=m:getDeckPoint(jetBase)
                 if cyc>3.0 and cyc<=4.1 then
                     -- Flash interior lamp bright warning red-orange during the 1.1 s steam jet windup!
@@ -362,11 +440,15 @@ function Z.tick(m,p,pos,dt,runState)
                 local cm=p.CharacterMovement
                 local vel=W.copy(cm.Velocity)
                 local flow=W.add(b.shortWorld,b.shortPrev or b.shortWorld,-1)
-                local gain=math.min(1,dt*4.5)
+                local gain=math.min(1,dt*7)
+                -- Draw riders toward the jet axis between the truss and gallery.
+                flow=W.add(flow,fwd,-sd.X*2.6*dt)
+                flow=W.add(flow,right,-sd.Y*2.6*dt)
                 vel.X=vel.X+gain*(flow.X/dt-vel.X)
                 vel.Y=vel.Y+gain*(flow.Y/dt-vel.Y)
                 vel.Z=math.max(vel.Z,(surging and 2350 or 1920)+flow.Z/dt)
                 cm:SetMovementMode(3,0)
+                if sd.Z>2960 then vel=W.add(vel,right,-b.side*2400*dt) end
                 cm.Velocity=vel
                 if runState then
                     runState.slamWindowUntil=math.max(runState.slamWindowUntil or 0,(runState.time or 0)+1.8)
@@ -385,7 +467,7 @@ function Z.tick(m,p,pos,dt,runState)
                 local r=math.sqrt(dx*dx+dz*dz)
                 if r>350 and r<1240 then
                     local playerAng=math.deg(math.atan(dz,dx))
-                    local wheelAng=(b.side*m.time*28)%360
+                    local wheelAng=wheelAngle(b,m.time)
                     local relAng=((playerAng-wheelAng)%60+60)%60
                     if relAng<10 or relAng>50 then
                         b.spokeAt=m.time+0.55

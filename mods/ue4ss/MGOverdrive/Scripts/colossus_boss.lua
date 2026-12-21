@@ -2,18 +2,20 @@
 -- Turns the 200 m walking shipyard into an active, escalating 4-Act boss fight with
 -- unmistakable 3D diegetic visual tells (readable even with HUD hidden):
 --   1. Bow Harbor Eye: glowing furnace iris + intensifying charge orb/light + sweeping laser & ground scorch ring (shoot out to blind + smoking shattered socket).
---   2. Great Bell Toll: keel bell golden flare + synchronized ship furnace-light countdown + contracting deck warning ring (jump/grapple airborne -> expanding shockwave & Overdrive golden aura).
+--   2. Great Bell Toll: keel bell golden flare + closing deck seams (jump/grapple airborne -> Overdrive weapon light).
 --   3. Stern Exhaust Turbine Jetwash: live 35 m wind tunnel catapult with continuous billowing 3-fan exhaust plumes & warm turbine glow.
 --   4. Swinging Bow Clamshell Grab: glowing lantern & beacon ring on the swinging 42 m bow grapple mount (0 extra moving roots).
 --   5. Kinetic Slingshot Boosts & Overheat Rage escalation across Acts I-IV.
 local W=require("world")
 local L=require("colossus_loco")
 local Hazards=require("colossus_hazards")
+local Warden=require("colossus_warden")
 local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local Boss={}
 
-Boss.BOW_EYE_OFF=v(7550,0,-680)
+-- Prow pivot + sounder axis + 227 cm along the downward optical axis.
+Boss.BOW_EYE_OFF=v(10285,0,-727)
 Boss.BOW_EYE_HP=160
 Boss.ACTOR_BUDGET=8
 
@@ -41,20 +43,27 @@ end
 local function setScale(a,sc)
     if W.valid(a) and a.SetActorScale3D then a:SetActorScale3D(sc) end
 end
-local function setRing(p,slot,pos,radius,height,mat)
-    if not pos then return end
-    if not W.valid(slot.actor) then
-        slot.actor=W.box(p,pos,v(radius*2,radius*2,height),mat or "amber",false,true)
-    end
-    if W.valid(slot.actor) then
-        if slot.actor.K2_SetActorLocationAndRotation then
-            slot.actor:K2_SetActorLocationAndRotation(pos,{Pitch=0,Yaw=0,Roll=0},false,{},true)
+-- Keep the interior clear when the player is standing inside the burn radius.
+local function setEyeRim(p,slot,target,width)
+    local radius=480
+    for i=1,12 do
+        local a=i*math.pi/6
+        local pos=add(target,v(radius*math.cos(a),radius*math.sin(a),-60))
+        local rot={Yaw=90+i*30,Pitch=0,Roll=0}
+        local size=v(184,width,width)
+        local part=slot[i]
+        if not W.valid(part) then
+            part=W.box(p,pos,size,"amber",false,false,rot)
+            slot[i]=part
+        elseif part.K2_SetActorLocationAndRotation then
+            part:K2_SetActorLocationAndRotation(pos,rot,false,{},true)
+            setScale(part,v(1.84,width/100,width/100))
         end
-        setScale(slot.actor,v((radius*2)/100,(radius*2)/100,height/100))
     end
 end
 local function clearSlot(slot)
     if not slot then return end
+    for i=#slot,1,-1 do W.destroy(slot[i]) slot[i]=nil end
     if slot.rope then W.destroy(slot.rope) slot.rope=nil end
     if slot.actor then W.destroy(slot.actor) slot.actor=nil end
 end
@@ -86,7 +95,7 @@ function Boss.build(m,p,fixed,linked,keep)
         eyeBlinded=false,
         eyePhase="idle",
         eyeAge=0,
-        eyeCooldown=6.5,
+        eyeCooldown=1.25,
         eyeTarget=nil,
         eyeBeam={},
         eyeAura={},
@@ -97,18 +106,18 @@ function Boss.build(m,p,fixed,linked,keep)
         -- 2. Great Bell Toll deck-wide shockwave attack & contracting floor warning ring.
         bellPhase="idle",
         bellAge=0,
-        bellCooldown=16.0,
+        bellCooldown=2.0,
         bellWarnAt=0,
-        bellRing={},
+        bellSeams={},
+        bellLips={},
         bellBlastAge=nil,
-        bellBlastPos=nil,
+        bellFoot=nil,
         -- 3. Stern Exhaust Turbine jetwash plumes & glow.
         sternFxAt=0,
         sternPlumeAt=0,
         -- 4. Overdrive damage window earned from skillful Bell Toll dodges.
         overdriveUntil=0,
         overdriveMult=1.35,
-        odFxAt=0,
         -- 5. Swinging bow clamshell grab grapple mount + glowing lantern beacon.
         grabMount=nil,
         grabFxAt=0,
@@ -135,13 +144,13 @@ function Boss.build(m,p,fixed,linked,keep)
         b.actorCount=b.actorCount+1
     end
     -- Visible diegetic Bow Eye furnace iris orb + dedicated furnace light (attached to hullRoot, 0 movers).
-    local eyeOrbOff=add(Boss.BOW_EYE_OFF,v(220,0,0))
+    local eyeOrbOff=add(Boss.BOW_EYE_OFF,v(-200,0,66))
     local eyeOrb=fixed(eyeOrbOff,v(130,130,130),"beacon",nil,nil,true)
     if W.valid(eyeOrb) then
         b.eyeOrb=eyeOrb
         b.actorCount=b.actorCount+1
     end
-    local eyeLightWp=L.localToWorld(add(Boss.BOW_EYE_OFF,v(320,0,0)),hp,hr)
+    local eyeLightWp=L.localToWorld(add(Boss.BOW_EYE_OFF,v(115,0,-38)),hp,hr)
     local eyeLight=track(W.lamp(p,eyeLightWp,EYE_IDLE_COL,7200,22000))
     if W.valid(eyeLight) and m.hullRoot and eyeLight.K2_AttachToActor then
         eyeLight:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
@@ -201,7 +210,15 @@ function Boss.reset(m)
     b.eyeBlinded=false
     b.eyePhase="idle"
     b.eyeAge=0
-    b.eyeCooldown=6.5
+    b.eyeCooldown=1.25
+    b.lastBroken=0
+    b.recoverUntil=0
+    b.threat=nil
+    b.waiting={}
+    b.beat=0
+    b.eyeLost=nil
+    b.eyeRecoil=nil
+    b.eyeFxAt=nil
     b.eyeTarget=nil
     b.eyeBurnAt=0
     b.eyeSmokeAt=0
@@ -209,9 +226,10 @@ function Boss.reset(m)
     clearSlot(b.eyeBeam)
     clearSlot(b.eyeAura)
     clearSlot(b.eyeRing)
-    clearSlot(b.bellRing)
+    clearSlot(b.bellSeams)
+    clearSlot(b.bellLips)
     b.bellBlastAge=nil
-    b.bellBlastPos=nil
+    b.bellFoot=nil
     if b.eyeInfo then
         b.eyeInfo.hp=b.eyeMaxHp
         b.eyeInfo.maxHp=b.eyeMaxHp
@@ -226,12 +244,11 @@ function Boss.reset(m)
     setLight(b.sternLight,26000,STERN_GLOW_COL)
     b.bellPhase="idle"
     b.bellAge=0
-    b.bellCooldown=16.0
+    b.bellCooldown=2.0
     b.bellWarnAt=0
     b.sternFxAt=0
     b.sternPlumeAt=0
     b.overdriveUntil=0
-    b.odFxAt=0
     b.grabFxAt=0
     if m.stats then
         m.stats.bowEyeBlinded=false
@@ -246,7 +263,8 @@ function Boss.clear(m)
     clearSlot(b.eyeBeam)
     clearSlot(b.eyeAura)
     clearSlot(b.eyeRing)
-    clearSlot(b.bellRing)
+    clearSlot(b.bellSeams)
+    clearSlot(b.bellLips)
     m.boss=nil
 end
 
@@ -267,12 +285,19 @@ function Boss.hitBowEye(p,m,part,damage,weapon,point,charge)
     b.eyeHp=math.max(0,b.eyeHp-damage*mult)
     if b.eyeInfo then b.eyeInfo.hp=b.eyeHp end
     local wp=point or m:getDeckPoint(b.eyeOff)
-    W.vfx(p,"sparks",wp,1.8)
-    W.vfx(p,"mechDmg",wp,1.4)
-    W.fxAt(p,"mechDamage",wp,0.85,0.85,"bow_eye_hit")
+    local now=m.time or 0
+    if now>=(b.eyeFxAt or 0) then
+        b.eyeFxAt=now+0.065
+        W.vfx(p,"sparks",wp,1.5)
+        W.vfx(p,"mechDmg",wp,1.1)
+        W.fxAt(p,"mechDamage",wp,0.85,0.85,"bow_eye_hit")
+    end
     if m.feedbackHit then m:feedbackHit(p,wp,"BOW HARBOR EYE",b.eyeHp,b.eyeMaxHp,coilPiercing or b.eyeHp<=0) end
     if b.eyeHp<=0 then
         b.eyeBlinded=true
+        b.eyeRecoil=nil
+        b.eyeTarget=nil
+        b.eyeLost=nil
         b.eyePhase="blinded"
         clearSlot(b.eyeBeam)
         clearSlot(b.eyeAura)
@@ -293,6 +318,18 @@ function Boss.hitBowEye(p,m,part,damage,weapon,point,charge)
         if m.announce then m:announce("BOW HARBOR EYE SHATTERED — FORE BEAM BLINDED!",4.2) end
         print("[Colossus] BOW HARBOR EYE shattered via ",weapon or "weapon","\n")
     else
+        -- Group pellets into one mechanical recoil. The aiming rim and
+        -- collision stay fixed to the optical axis throughout the blink.
+        local hit=b.eyeRecoil
+        if not hit or now-hit.at>=0.065 then
+            hit={at=now,strength=0}
+            b.eyeRecoil=hit
+        end
+        hit.strength=math.min(1,hit.strength+math.max(0.28,damage*mult/80))
+        -- A shot wakes the lens without skipping the charge.
+        if b.eyePhase=="idle" and (m.time or 0)>=(b.recoverUntil or 0) then
+            b.eyeCooldown=math.min(b.eyeCooldown,b.eyeAge+0.25)
+        end
         -- Interruption flinch if hit hard while charging
         if b.eyePhase=="charge" and damage*mult>=80 then
             b.eyeAge=math.max(0,b.eyeAge-0.6)
@@ -318,6 +355,36 @@ local function updateAct(m,b,onHull)
     end
 end
 
+local function releaseEye(b,cooldown)
+    b.eyePhase="idle"
+    b.eyeAge=0
+    b.eyeCooldown=cooldown
+    b.eyeTarget=nil
+    b.eyeLost=nil
+    clearSlot(b.eyeBeam)
+    clearSlot(b.eyeAura)
+    clearSlot(b.eyeRing)
+    setLight(b.eyeLight,22000,EYE_IDLE_COL)
+    if W.valid(b.eyeOrb) then setScale(b.eyeOrb,v(1.25,1.25,1.25)) end
+end
+
+local function iris(m,b,intensity,color,scale)
+    local hit=b.eyeRecoil
+    if hit then
+        local t=(m.time or 0)-hit.at
+        if t<0 or t>=0.52 then
+            b.eyeRecoil=nil
+        else
+            local flash=math.max(0,1-t/0.07)*hit.strength
+            local close=math.sin(t*math.pi/0.26)*math.exp(-5*t)*hit.strength
+            scale=scale*(1-0.8*close)
+            intensity=intensity*(1-1.08*close)+65000*flash
+        end
+    end
+    setLight(b.eyeLight,intensity,color)
+    if W.valid(b.eyeOrb) then setScale(b.eyeOrb,v(scale,scale,scale)) end
+end
+
 -- 1. Bow Harbor Eye sweeping furnace beam when player is in front of the prow.
 local function tickBowEye(m,b,p,pos,q,dt,runState)
     local eyeWp=m:getDeckPoint(b.eyeOff)
@@ -338,7 +405,22 @@ local function tickBowEye(m,b,p,pos,q,dt,runState)
     local inFront=false
     if pos and q then
         local dist=len(add(pos,eyeWp,-1))
-        inFront=q.X>2200 and dist>900 and dist<22000 and math.abs(q.Y)<12500
+        inFront=q.X>8500 and b.bellPhase=="idle" and not b.bellBlastAge and dist>900 and dist<22000 and math.abs(q.Y)<12500
+    end
+    -- Brief occlusion pauses the charge. Discharge cuts out immediately.
+    if b.eyePhase=="charge" or b.eyePhase=="fire" then
+        if not inFront or W.hit(p,eyeWp,pos,b.eyeActor) then
+            b.eyeLost=(b.eyeLost or 0)+dt
+            if not inFront or b.eyePhase=="fire" or b.eyeLost>=0.25 then
+                if b.eyePhase=="charge" then b.threat=nil end
+                releaseEye(b,1.5)
+            else
+                clearSlot(b.eyeBeam)
+                clearSlot(b.eyeRing)
+            end
+            return
+        end
+        b.eyeLost=nil
     end
     if b.eyePhase=="idle" then
         clearSlot(b.eyeBeam)
@@ -346,11 +428,7 @@ local function tickBowEye(m,b,p,pos,q,dt,runState)
         clearSlot(b.eyeRing)
         -- Steady breathing furnace iris pulse + occasional glint when player is in front of prow.
         local pulse=0.82+0.28*math.sin((m.time or 0)*2.4)
-        setLight(b.eyeLight,22000*pulse,EYE_IDLE_COL)
-        if W.valid(b.eyeOrb) then
-            local sc=1.25+0.20*math.sin((m.time or 0)*2.4)
-            setScale(b.eyeOrb,v(sc,sc,sc))
-        end
+        iris(m,b,22000*pulse,EYE_IDLE_COL,1.25+0.20*math.sin((m.time or 0)*2.4))
         if inFront and (m.time or 0)>=(b.eyeGlintAt or 0) then
             b.eyeGlintAt=(m.time or 0)+2.2
             W.vfx(p,"sparks",eyeWp,1.0)
@@ -358,7 +436,7 @@ local function tickBowEye(m,b,p,pos,q,dt,runState)
         b.eyeAge=b.eyeAge+dt
         local cd=(b.act>=3) and 8.5 or 11.5
         if b.eyeAge>=math.min(b.eyeCooldown,cd) and inFront and pos then
-            if not W.hit(p,eyeWp,pos) then
+            if not W.hit(p,eyeWp,pos,b.eyeActor) and Boss.claim(m,"eye") then
                 b.eyePhase="charge"
                 b.eyeAge=0
                 b.eyeTarget=W.copy(pos)
@@ -377,16 +455,11 @@ local function tickBowEye(m,b,p,pos,q,dt,runState)
         end
         -- Escalating furnace light + swelling charge orb at the Bow Eye itself!
         local strobe=0.85+0.25*math.sin(b.eyeAge*22)
-        setLight(b.eyeLight,(28000+155000*u*u)*strobe,EYE_CHARGE_COL)
-        if W.valid(b.eyeOrb) then
-            local sc=1.4+2.8*u
-            setScale(b.eyeOrb,v(sc,sc,sc))
-        end
+        iris(m,b,(28000+155000*u*u)*strobe,EYE_CHARGE_COL,1.4+2.8*u)
         -- Clearly visible sweeping laser sight + contracting ground scorch ring at eyeTarget!
-        local pulseW=10+22*u
+        local pulseW=3+3*u
         W.line(p,b.eyeBeam,eyeWp,b.eyeTarget,pulseW,"amber")
-        local ringR=math.max(160,520*(1-0.62*u))
-        setRing(p,b.eyeRing,add(b.eyeTarget,v(0,0,-35)),ringR,18,"amber")
+        setEyeRim(p,b.eyeRing,b.eyeTarget,3+5*u)
         if math.floor((b.eyeAge-dt)/0.22)<math.floor(b.eyeAge/0.22) then
             W.vfx(p,"sparks",eyeWp,1.4+1.0*u)
             W.vfx(p,"sparks",b.eyeTarget,1.4)
@@ -406,15 +479,11 @@ local function tickBowEye(m,b,p,pos,q,dt,runState)
             local blend=1-math.exp(-dt*0.95)
             b.eyeTarget=add(b.eyeTarget,add(pos,b.eyeTarget,-1),blend)
         end
-        setLight(b.eyeLight,220000+40000*math.sin(b.eyeAge*38),EYE_FIRE_COL)
-        if W.valid(b.eyeOrb) then
-            local sc=4.4+0.6*math.sin(b.eyeAge*34)
-            setScale(b.eyeOrb,v(sc,sc,sc))
-        end
+        iris(m,b,220000+40000*math.sin(b.eyeAge*38),EYE_FIRE_COL,4.4+0.6*math.sin(b.eyeAge*34))
         -- Blazing double-layered furnace beam + wide scorch ring at impact point.
         W.line(p,b.eyeBeam,eyeWp,b.eyeTarget,52,"beacon")
         W.line(p,b.eyeAura,eyeWp,b.eyeTarget,86,"amber")
-        setRing(p,b.eyeRing,add(b.eyeTarget,v(0,0,-30)),480,24,"beacon")
+        setEyeRim(p,b.eyeRing,b.eyeTarget,12)
         if (m.time or 0)>=(b.eyeBurnAt or 0) then
             b.eyeBurnAt=(m.time or 0)+0.24
             W.vfx(p,"sparks",b.eyeTarget,2.0)
@@ -428,48 +497,65 @@ local function tickBowEye(m,b,p,pos,q,dt,runState)
             end
         end
         if b.eyeAge>=1.5 then
-            b.eyePhase="idle"
-            b.eyeAge=0
-            b.eyeCooldown=(b.act>=3) and 8.5 or 11.5
-            clearSlot(b.eyeBeam)
-            clearSlot(b.eyeAura)
-            clearSlot(b.eyeRing)
+            releaseEye(b,(b.act>=3) and 8.5 or 11.5)
         end
     end
 end
 
--- Pulse all hull furnace lights during the Great Bell Toll countdown so the entire ship throbs.
-local function pulseHullFurnaces(m,boost)
-    for _,fl in ipairs(m.furnaceLights or {}) do
-        if W.valid(fl.actor) and W.valid(fl.actor.PointLightComponent) then
-            pcall(fl.actor.PointLightComponent.SetIntensity,fl.actor.PointLightComponent,fl.baseInt*boost)
+-- Four split seams ride the contact plane, never the airborne pawn.
+-- The two halves draw apart for two beats, then snap together at the toll.
+local function drawSeams(m,b,p)
+    local hp,hr=m:getHullFrame()
+    local t=b.bellAge
+    local lift=math.min(1,t/1.6)*math.min(1,(2.4-t)/0.28)
+    local gap=12+72*lift
+    for i=1,8 do
+        local row=math.floor((i-1)/2)
+        local off=add(b.bellFoot,v((row-1.5)*310,(i%2==0 and 1 or -1)*(gap+275),0))
+        local wp=L.localToWorld(off,hp,hr)
+        local a=b.bellSeams[i]
+        if not W.valid(a) then
+            b.bellSeams[i]=W.box(p,wp,v(6,550,5),"amber",false,false,hr)
+        elseif a.K2_SetActorLocationAndRotation then
+            a:K2_SetActorLocationAndRotation(wp,hr,false,{},true)
+        end
+        -- Paired iron lips rise on beat two and drop together at impact.
+        local rise=math.max(0,math.min(1,(t-0.8)/0.88,(2.4-t)/0.24))
+        local edge=add(off,v(row<2 and -13 or 13,0,-4+22*rise))
+        local ep=L.localToWorld(edge,hp,hr)
+        local lip=b.bellLips[i]
+        if not W.valid(lip) then
+            b.bellLips[i]=W.box(p,ep,v(18,550,10),"metalBeam",false,false,hr)
+        elseif lip.K2_SetActorLocationAndRotation then
+            lip:K2_SetActorLocationAndRotation(ep,hr,false,{},true)
+        end
+        if t>=b.bellWarnAt and i%2==0 then
+            local vent=L.localToWorld(add(off,v(0,-275,0)),hp,hr)
+            W.vfx(p,t<0.8 and "dust" or "sparks",vent,0.65+0.45*lift)
         end
     end
+    if t>=b.bellWarnAt then b.bellWarnAt=b.bellWarnAt+0.8 end
 end
 
--- 2. Great Bell Toll: telegraphed deck-wide shockwave (jump/grapple airborne to dodge -> +35% Overdrive!).
+local function deckContact(m,p,pos)
+    local cap=p and p.CapsuleComponent
+    local h=cap and cap.GetScaledCapsuleHalfHeight and cap:GetScaledCapsuleHalfHeight() or 90
+    return L.worldToLocal(add(pos,v(0,0,4-h)),m:getHullFrame())
+end
+
 local function tickBellToll(m,b,p,pos,onHull,ground,dt,runState)
-    -- Animate expanding golden floor shockwave ring after the bell tolls.
-    if b.bellBlastAge~=nil then
+    if b.bellBlastAge then
         b.bellBlastAge=b.bellBlastAge+dt
-        if b.bellBlastAge<0.40 and b.bellBlastPos then
-            local t=b.bellBlastAge/0.40
-            local r=160+3000*t
-            setRing(p,b.bellRing,b.bellBlastPos,r,22*(1-0.6*t),"beacon")
-            setLight(b.bellLight,240000*(1-t),BELL_TOLL_COL)
-        else
-            b.bellBlastAge=nil
-            b.bellBlastPos=nil
-            clearSlot(b.bellRing)
-            setLight(b.bellLight,0,BELL_WARN_COL)
-        end
+        local fade=math.max(0,1-b.bellBlastAge/0.4)
+        setLight(b.bellLight,240000*fade,BELL_TOLL_COL)
+        if fade==0 then b.bellBlastAge=nil end
     end
-
     if not onHull then
         if b.bellPhase~="idle" then
             b.bellPhase="idle"
             b.bellAge=0
-            clearSlot(b.bellRing)
+            clearSlot(b.bellSeams)
+            clearSlot(b.bellLips)
             setLight(b.bellLight,0,BELL_WARN_COL)
         end
         return
@@ -477,37 +563,35 @@ local function tickBellToll(m,b,p,pos,onHull,ground,dt,runState)
     b.bellAge=b.bellAge+dt
     if b.bellPhase=="idle" then
         local cd=(b.act>=4) and 13.0 or ((b.act>=3) and 16.5 or 22.0)
-        if b.bellAge>=math.min(b.bellCooldown,cd) then
+        if ground and b.bellAge>=math.min(b.bellCooldown,cd) and Boss.claim(m,"bell") then
             b.bellPhase="windup"
             b.bellAge=0
+            b.bellFoot=deckContact(m,p,pos)
             b.bellWarnAt=0
             local bp=m:toWorld(m.loco.bellHinge)
             W.fxAt(p,"creak",bp,0.58,0.88,"bell_toll_windup")
             W.fxAt(p,"stoneShake",bp,0.72,0.82,"bell_toll_rumble")
             W.fx(p,"alarm",0.72,0.45,"bell_toll_ui_warn",0.5)
-            if m.announce then m:announce("GREAT BELL WINDING UP — JUMP OR GRAPPLE AIRBORNE!",2.5) end
+            if m.announce then m:announce("KEEL BELL WINDING UP — JUMP OR GRAPPLE AIRBORNE!",2.5) end
         end
     elseif b.bellPhase=="windup" then
         local u=math.max(0,math.min(1,b.bellAge/2.4))
-        local beat=0.5+0.5*math.sin(b.bellAge*(6+14*u))
-        -- 1. Flare the Great Bell's keel resonance light & throb the ship's furnace lights!
+        local beat=1-(b.bellAge%0.8)/0.8
         setLight(b.bellLight,(30000+155000*u)*(0.65+0.55*beat),BELL_WARN_COL)
-        pulseHullFurnaces(m,1.0+0.9*u*beat)
-        -- 2. Contracting ground-level warning ring under the player's feet -> unmistakably reads "GET OFF THE FLOOR!"
-        if pos then
-            local floorZ=pos.Z-85
-            local ringR=math.max(120,880*(1-0.84*u))
-            setRing(p,b.bellRing,v(pos.X,pos.Y,floorZ),ringR,16,u>0.72 and "beacon" or "amber")
+        if ground then
+            local foot=deckContact(m,p,pos)
+            local delta=add(foot,b.bellFoot,-1)
+            if math.abs(delta.Z)>12 or len(delta)>460 then b.bellFoot=foot end
         end
-        if (m.time or 0)>=(b.bellWarnAt or 0) then
-            b.bellWarnAt=(m.time or 0)+(0.42-0.18*u)
-            if pos then
-                W.vfx(p,"sparks",add(pos,v(0,0,-70)),1.2+0.6*u)
-                W.vfx(p,"dust",add(pos,v(0,0,-75)),1.4)
+        if b.bellAge<2.4 then
+            if runState and b.bellAge>=b.bellWarnAt then
+                runState.dip=math.max(runState.dip or 0,0.85+0.5*u)
             end
-            if runState then runState.dip=math.max(runState.dip or 0,0.85+0.5*u) end
+            drawSeams(m,b,p)
         end
         if b.bellAge>=2.4 then
+            -- Only a completed toll transfers momentum into the return swing.
+            m.loco.bellVel=math.max(-14,m.loco.bellVel-9)
             b.bellPhase="idle"
             b.bellAge=0
             b.bellCooldown=(b.act>=4) and 13.0 or ((b.act>=3) and 16.5 or 22.0)
@@ -515,12 +599,10 @@ local function tickBellToll(m,b,p,pos,onHull,ground,dt,runState)
             W.fxAt(p,"bell",bp,0.56,1.0,"boss_bell_toll")
             W.fxAt(p,"ring",bp,0.38,0.85,"boss_bell_overtone")
             W.fxAt(p,"impactLarge",bp,0.62,0.90,"boss_bell_impact")
-            if pos then
-                W.vfx(p,"dustWide",add(pos,v(0,0,-40)),3.6)
-                b.bellBlastAge=0
-                b.bellBlastPos=v(pos.X,pos.Y,pos.Z-80)
-                setRing(p,b.bellRing,b.bellBlastPos,220,24,"beacon")
-            end
+            W.vfx(p,"dustWide",m:getDeckPoint(b.bellFoot),2.6)
+            clearSlot(b.bellSeams)
+            clearSlot(b.bellLips)
+            b.bellBlastAge=0
             setLight(b.bellLight,240000,BELL_TOLL_COL)
             if runState then runState.dip=math.max(runState.dip or 0,3.6) end
             if ground and pos then
@@ -530,7 +612,6 @@ local function tickBellToll(m,b,p,pos,onHull,ground,dt,runState)
             else
                 -- Player jumped, grappled, or rode a steam updraft -> clean Overdrive dodge reward!
                 b.overdriveUntil=(m.time or 0)+4.0
-                if pos then W.vfx(p,"sparks",pos,2.2) end
                 if m.stats then m.stats.bellDodges=(m.stats.bellDodges or 0)+1 end
                 if m.rewardSiphon then m:rewardSiphon(p,10,"bell_dodge") end
                 if m.announce then m:announce("BELL DODGED! OVERDRIVE +35% DMG (4s)",3.0) end
@@ -592,7 +673,7 @@ local function tickSternJetwash(m,b,p,pos,q,dt,runState)
     end
 end
 
--- 4. Diegetic shimmer on the swinging Bow Grab lantern & active Overdrive golden aura.
+-- 4. Diegetic shimmer on the swinging Bow Grab lantern.
 local function tickDiegeticCues(m,b,p,pos)
     local now=m.time or 0
     if W.valid(b.grabLight) then
@@ -605,31 +686,109 @@ local function tickDiegeticCues(m,b,p,pos)
             W.vfx(p,"sparks",gp,1.15)
         end
     end
-    -- Active Overdrive (+35% DMG) golden spark aura around player so the buff is felt in-world.
-    if pos and now<(b.overdriveUntil or 0) and now>=(b.odFxAt or 0) then
-        b.odFxAt=now+0.32
-        W.vfx(p,"sparks",add(pos,v(0,0,25)),0.85)
+end
+
+-- Eye and Bell get first refusal each tick. Other weapons queue by source,
+-- keeping their place only while still in range and ready to fire.
+function Boss.claim(m,kind,source)
+    local b=m.boss
+    if not b then return true end
+    local now=m.time or 0
+    local beat=b.beat or 0
+    if source then
+        b.waiting=b.waiting or {}
+        local ticket=b.waiting[source]
+        if not ticket or ticket.seen<beat-1 then
+            b.serial=(b.serial or 0)+1
+            ticket={order=b.serial}
+            b.waiting[source]=ticket
+        end
+        ticket.seen=beat
+        for _,other in pairs(b.waiting) do
+            if other.seen>=beat-1 and other.order<ticket.order then return false end
+        end
     end
+    if b.threat or now+1e-6<(b.recoverUntil or 0) then return false end
+    if source then b.waiting[source]=nil end
+    b.threat={kind=kind,source=source,start=now}
+    return true
+end
+
+local function advanceThreat(m,b)
+    b.beat=(b.beat or 0)+1
+    local t=b.threat
+    if Warden.missilesActive(m) then
+        if not t or t.kind~="warden" then
+            -- Native attacks cannot be unscheduled. Clear the competing tell
+            -- before its damage tick and let the salvo own this turn.
+            if t then
+                Hazards.cancelAttacks(m)
+                if t.kind=="eye" then releaseEye(b,1.5) end
+                if t.kind=="bell" then
+                    b.bellPhase,b.bellAge,b.bellBlastAge="idle",0,nil
+                    clearSlot(b.bellSeams)
+                    clearSlot(b.bellLips)
+                    setLight(b.bellLight,0,BELL_WARN_COL)
+                end
+            end
+            b.waiting[m.warden]=nil
+            b.threat={kind="warden",source=m.warden,start=m.time,native=true}
+        end
+        return
+    end
+    if not t then return end
+    local k,s=t.kind,t.source
+    -- Follow actual phases so drive damage and power modifiers cannot
+    -- shorten a reservation. Native salvos have no Lua completion event.
+    if k=="eye" and (b.eyePhase=="charge" or b.eyePhase=="fire")
+        or k=="bell" and (b.bellPhase=="windup" or b.bellBlastAge)
+        or k=="crane" and (s.phase=="windup" or s.phase=="sweep")
+        or k=="steam" and (s.phase=="telegraph" or s.phase=="purge")
+        or k=="flak" and #m.hazards.flaks>0
+        or k=="warden" and not t.native and s.alive and m.time-t.start<3.2 then return end
+    b.threat=nil
+    b.recoverUntil=math.max(b.recoverUntil or 0,m.time+(b.act>=4 and 0.55 or 0.85))
 end
 
 function Boss.tick(m,p,pos,ground,dt,runState)
     local b=m and m.boss
     if not b or dt<=0 then return end
     if m.stage=="collapse" or m.stage=="escaped" or m.stage=="failed" then
-        clearSlot(b.eyeBeam)
-        clearSlot(b.eyeAura)
-        clearSlot(b.eyeRing)
-        clearSlot(b.bellRing)
+        if not b.eyeBlinded and b.eyePhase~="idle" then releaseEye(b,1.25) end
+        clearSlot(b.bellSeams)
+        clearSlot(b.bellLips)
+        setLight(b.bellLight,0,BELL_WARN_COL)
         b.bellBlastAge=nil
         b.bellPhase="idle"
+        b.threat=nil
         b.act=5
         return
     end
     local q=pos and L.worldToLocal(pos,m:getHullFrame()) or nil
     local onHull=q~=nil and math.abs(q.X)<8500 and math.abs(q.Y)<6800 and q.Z>-6800
     updateAct(m,b,onHull)
+    advanceThreat(m,b)
+    -- Match the hull stagger. Breaking a system buys a safe reposition,
+    -- even on the last frame of a charge or toll.
+    local broken=m.dismantle and m.dismantle.broken or 0
+    if broken>(b.lastBroken or 0) then
+        Hazards.cancelAttacks(m)
+        b.waiting={}
+        local t=b.threat
+        if not t or t.kind~="warden" then b.threat=nil end
+        b.recoverUntil=(m.time or 0)+2.0
+        if not b.eyeBlinded then releaseEye(b,2.0) end
+        b.bellPhase="idle"
+        b.bellAge=0
+        b.bellCooldown=2.0
+        b.bellBlastAge=nil
+        clearSlot(b.bellSeams)
+        clearSlot(b.bellLips)
+        setLight(b.bellLight,0,BELL_WARN_COL)
+    end
+    b.lastBroken=broken
     tickBowEye(m,b,p,pos,q,dt,runState)
-    tickBellToll(m,b,p,pos,onHull,ground,dt,runState)
+    tickBellToll(m,b,p,pos,onHull and q.Z>0,ground,dt,runState)
     tickSternJetwash(m,b,p,pos,q,dt,runState)
     tickDiegeticCues(m,b,p,pos)
 end

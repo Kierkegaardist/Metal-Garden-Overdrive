@@ -52,6 +52,7 @@ function A.stop(s)
     if not g then return end
     cancel(g)
     W.destroy(g.beam.rope)
+    W.destroy(g.odLight)
     if W.valid(g.tools) then
         g.tools[delay]=false
     end
@@ -83,6 +84,12 @@ local function fan(p,resolve,machine)
                 or (W.valid(machine.pin) and actor:GetAddress()==machine.pin:GetAddress())
             if target then
                 local id=actor:GetAddress()
+                -- Native Warden armor has multiple damage boxes on one actor.
+                -- Do not credit an entire shell to the first pellet's box.
+                local wd=machine.warden
+                if wd and wd.alive and W.valid(wd.actor) and id==wd.actor:GetAddress() and W.valid(comp) then
+                    id=comp:GetAddress()
+                end
                 local h=partHits[id] or {actor=actor,point=point,comp=comp,count=0}
                 h.count=h.count+1
                 partHits[id]=h
@@ -96,9 +103,20 @@ local function fan(p,resolve,machine)
             hits[e]=hit
         end
     end
+    -- Aimed shells can ring the Summit casting across the flying bridges.
+    -- Only the first surface on the sight line can resonate. The normal
+    -- pellet fan still owns all damage to enemies and other machinery.
+    if machine and machine.traceBell and p.BP_PlayerTools["Is Aiming?"] then
+        local point,actor,comp=machine:traceBell(p,eye,forward)
+        if actor then
+            local id=actor:GetAddress()
+            partHits[id]=partHits[id] or {actor=actor,point=point,comp=comp,count=1}
+        end
+    end
     local odMult=(machine and machine.boss and (machine.time or 0)<(machine.boss.overdriveUntil or 0)) and (machine.boss.overdriveMult or 1.35) or 1.0
     local dmgMult=((machine and machine.damageDealtMult) or 1.0)*odMult
     for _,h in pairs(partHits) do
+        if odMult>1 then W.vfx(p,"sparks",h.point,1.3) end
         machine:hit(p,h.actor,11*h.count*dmgMult,"shotgun",h.point,eye,nil,h.comp)
     end
     -- Resolve the whole shell before a death can open a path behind a target.
@@ -179,7 +197,7 @@ local function shoot(p,s,resolve,charge,overcharged)
     end
     local g=s.gun
     local muzzle=add(add(eye,dir,55),v(0,0,-12))
-    W.line(p,g.beam,muzzle,finish,(styleMult>1 and 2.4 or 1.8)+3*charge,"white")
+    W.line(p,g.beam,muzzle,finish,(styleMult>1 and 2.4 or 1.8)+3*charge,odMult>1 and "amber" or "white")
     g.fade=s.time+0.09+0.055*charge
     W.fx(p,"coil",1.14-0.31*charge,0.58)
     W.fx(p,"ring",1.36-0.42*charge,0.17+0.26*charge)
@@ -188,10 +206,50 @@ local function shoot(p,s,resolve,charge,overcharged)
     end
 end
 
+-- Carry the dodge reward from the firing hand toward the native flash
+-- socket. Follow recoil and weapon swaps without writing to the weapon mesh.
+local function illuminate(p,g,m,t)
+    local b=m and m.boss
+    local left=b and (b.overdriveUntil or 0)-(m.time or 0) or 0
+    if left<=0 and not g.odLight then return end
+    local mesh=p["Current Player Mesh Ref"]
+    if left<=0 or t["Is Weapon Stowed?"] or not W.valid(mesh) then
+        if g.odLight then W.destroy(g.odLight) g.odLight=nil end
+        return
+    end
+    local classic=W.valid(p.PlayerMesh_Classic) and mesh:GetAddress()==p.PlayerMesh_Classic:GetAddress()
+    local flash=classic and p.MuzzleFlash_Classic or p.MuzzleFlash_New
+    local hand=mesh:GetSocketLocation(FName("hand_r"))
+    local tip=W.valid(flash) and flash:K2_GetComponentLocation() or hand
+    local delta=add(tip,hand,-1)
+    local k=math.min(1,(4-left)/0.36)
+    -- Long barrels put the flash beyond the receiver. Keep the highlight
+    -- near the foregrip through recoil and preserve the pistol sweep.
+    local weapon=t["Current Equipped Weapon"]
+    local ads=t["Is Aiming?"] and (weapon==1 or weapon==2)
+    local reach=weapon==2 and 0.43 or (ads and 0.34 or 0.55)
+    local long=weapon==1 or weapon==2
+    local travel=long and (0.23+(reach-0.23)*k) or (0.18+0.65*k)
+    local wp=add(hand,delta,W.len(delta)<145 and travel or 0)
+    local yaw=math.rad(p.Controller.PlayerCameraManager:GetCameraRotation().Yaw)
+    wp=add(wp,v(math.sin(yaw),-math.cos(yaw),ads and 1.15 or 0.45),12)
+    if not W.valid(g.odLight) then
+        g.odLight=W.lamp(p,wp,{R=1,G=0.65,B=0.11,A=1},78,0)
+    end
+    local a=g.odLight
+    if W.valid(a) then
+        a:K2_SetActorLocation(wp,false,{},true)
+        local power=long and (1700+350*(1-k)) or (3600+2400*(1-k))
+        if ads then power=power*(weapon==2 and 0.32 or 0.65) end
+        a.PointLightComponent:SetIntensity(power*math.min(1,left/4))
+    end
+end
+
 function A.tick(p,s,player,fire,blocked,resolve)
     s.machine=player.course and player.course.machine
     local g,t=s.gun,p.BP_PlayerTools
     local now=s.time
+    illuminate(p,g,s.machine,t)
     if g.fade and now>=g.fade then
         W.destroy(g.beam.rope)
         g.beam.rope,g.fade=nil,nil

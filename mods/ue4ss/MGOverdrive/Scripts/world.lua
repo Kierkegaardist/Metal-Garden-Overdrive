@@ -252,7 +252,61 @@ function W.fxAt(p,key,pos,pitch,volume,channel,cooldown)
         gs:PlaySound2D(p,cue,playVol,pitch or 1,0,nil,nil,false)
     end
 end
+-- These stock effects can remain registered long after a burst,
+-- especially off screen. Keep a bounded set owned by the current run.
+-- The mist ring has its own lifetime and must never borrow these slots.
+local limits={steam={36,2.1},smoke={28,5.4},dustWide={24,1.9},excavate={8,2.4},
+    sparks={36,1.25},mechDmg={14,1.15},wallBreak={10,2.4},mechBoom={10,2.6}}
+local owner,pools
+function W.scrapeBursts(m,active)
+    if active and owner==m then return end
+    if not active and owner~=m then return end
+    if pools then
+        for _,slots in pairs(pools) do
+            for _,slot in ipairs(slots) do W.stopVfx(slot.comp) end
+        end
+    end
+    owner=active and m or nil
+    pools=active and {} or nil
+end
+function W.ageBursts(m)
+    if owner~=m or m.time<(m.burstAt or 0) then return end
+    m.burstAt=m.time+.12
+    for _,slots in pairs(pools) do
+        for _,slot in ipairs(slots) do
+            if slot.untilTime and slot.untilTime<=m.time then
+                slot.untilTime=nil
+                if W.valid(slot.comp) then slot.comp:Deactivate() end
+            end
+        end
+    end
+end
+local function burst(p,key,pos,scale,rot)
+    local limit=limits[key]
+    local slots=pools[key] or {}
+    pools[key]=slots
+    local oldest,slot
+    for _,item in ipairs(slots) do
+        if not item.untilTime then slot=item break end
+        if not oldest or item.untilTime<oldest.untilTime then oldest=item end
+    end
+    if not slot and #slots>=limit[1] then slot=oldest end
+    if not slot then slot={} slots[#slots+1]=slot end
+    local c=slot.comp
+    if W.valid(c) then
+        if slot.untilTime then c:Deactivate() end
+        c:K2_SetWorldLocationAndRotation(pos,rot or {},false,{},true)
+        local k=scale or 1
+        c:SetWorldScale3D(v(k,k,k))
+        c:Activate(true)
+    else
+        slot.comp=W.loopVfx(p,key,pos,scale,rot)
+    end
+    slot.untilTime=owner.time+limit[2]
+    return slot.comp
+end
 function W.vfx(p,key,pos,scale,rot)
+    if owner and limits[key] and pos then return burst(p,key,pos,scale,rot) end
     local path=vfx[key]
     if not path or not pos then return end
     local particle=asset(path)

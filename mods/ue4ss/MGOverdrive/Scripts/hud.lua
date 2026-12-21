@@ -25,7 +25,7 @@ local function colossusObjective(m,dm)
     local b=m.boss
     if b then
         if b.bellPhase=="windup" then
-            return "!! GREAT BELL TOLL INCOMING — JUMP OR GRAPPLE AIRBORNE !!"
+            return "!! KEEL BELL TOLL INCOMING — JUMP OR GRAPPLE AIRBORNE !!"
         elseif b.eyePhase=="charge" then
             return "!! BOW EYE CHARGING — DODGE BEAM OR SHOOT THE LENS !!"
         end

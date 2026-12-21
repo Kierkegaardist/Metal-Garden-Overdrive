@@ -102,7 +102,7 @@ function Z.build(m,p,keep,fixed)
         -- Ruins: clean weathered Breakwater concrete parapet, leaning stub, fallen column, heaved slab.
         put(5300,-2980,T2+350,v(1600,180,700),"cement","z3ruinwall")
         put(6080,-1900,T2+240,v(170,700,480),"cement","z3ruinstub",{Pitch=10})
-        put(5000,-1800,T2+118,v(1200,240,240),"metalBlack","z3column",{Pitch=6})
+        put(4720,-1900,T2+118,v(690,240,240),"metalBlack","z3column",{Pitch=6})
         put(5800,-2350,T2+70,v(600,600,140),"cementDark","z3rubble",{Pitch=-12})
 
         -- 4. Crown approach: elevated grate ramp from the ruin terrace to the
@@ -210,6 +210,11 @@ function Z.build(m,p,keep,fixed)
 
         -- 10. Light: one sodium work lamp over the landing, a tower beacon.
         lamp(3300,0,2200,true,3800,15500)
+        if s==1 then
+            lamp(3650,1790,1030,{R=1,G=.56,B=.25,A=1},1850,21000)
+            zone.hitLamp=lamp(3950,1040,850,true,960,0)
+            zone.rackLamp=lamp(3950,1040,850,true,1220,0)
+        end
         lamp(4500,2700,2900,{R=1,G=0.25,B=0.08,A=1},1800,2800)
     end
     zone.count=count

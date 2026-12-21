@@ -61,6 +61,13 @@ local BP_NAMES={
     terraceFrame="BP_Colossus_TerraceFrame",
     riotShield="BP_Colossus_RiotShield",
     legLock="BP_Colossus_LegLock",
+    sweep="BP_Colossus_SweepArm",
+    frame="BP_Colossus_DrumCradle",
+    fuse="BP_Colossus_ShearPin",
+    bottle="BP_Colossus_FuelBottle",
+    leaf="BP_Colossus_SounderLeaf",
+    hatch="BP_Colossus_ServiceHatch",
+    drum="BP_Colossus_Accumulator",
 }
 local SLOT_MATERIALS={
     Concrete="MI_Cement_06",
@@ -185,7 +192,9 @@ local function dressCitadelSlab(actor,role)
     end
 end
 
-local function applySlotMaterials(actor,key)
+-- Ordered from the steady pilot glass to the last pressure ring.
+local dialOrder={SightGlass=0,DialOuter=1,DialMiddle=2,DialInner=3}
+local function applySlotMaterials(actor,key,m)
     if not W.valid(actor) or not actor.StaticMeshComponent then return 0 end
     local c=actor.StaticMeshComponent
     if not c.SetMaterial then return 0 end
@@ -199,7 +208,19 @@ local function applySlotMaterials(actor,key)
             local cooked=name:sub(1,6)=="M_Bay_"
             local slot=cooked and name:sub(7) or name
             local map
-            if slot=="ShutterPlate" then
+            if key=="prow" and dialOrder[slot] then
+                m.dial=m.dial or {component=c,slots={}}
+                m.dial.slots[dialOrder[slot]]=i
+            elseif key=="sweep" and dialOrder[slot] then
+                m.sweepSlots=m.sweepSlots or {}
+                m.sweepSlots[dialOrder[slot]]=i
+            elseif key=="legLock" and dialOrder[slot] then
+                m.lockSlots=m.lockSlots or {}
+                m.lockSlots[dialOrder[slot]]=i
+            elseif slot=="GrabNickel" then
+                map="T_Cast_D"
+                slot="SupportSteel"
+            elseif slot=="ShutterPlate" then
                 map="T_Shutter_D"
                 slot="DeckSteel"
             elseif slot=="DryCast" then
@@ -254,6 +275,70 @@ end
 
 function Colossus:getHullFrame()
     return self:toWorld(self.loco.hullPos),self.loco.hullRot
+end
+
+-- Armoured leaves rotate around the sounder's inclined axle. Only
+-- the glass is masked. Charge rings and the hit volume stay exposed.
+local function shutterPose(m,b,reset)
+    if not m.leaves then return end
+    local hit=b and b.eyeRecoil
+    local age=hit and m.time-hit.at or 1
+    local blink=0
+    if age>=0 and age<0.44 then
+        local u=math.max(0,math.min(1,age<0.10 and age/0.1 or (0.44-age)/0.28))
+        blink=(0.45+0.55*hit.strength)*u*u*(3-2*u)
+    end
+    for _,leaf in ipairs(m.leaves) do
+        local angle=78-76*blink
+        if not reset and b and b.eyeBlinded then
+            leaf.brokeAt=leaf.brokeAt or m.time
+            local t=m.time-leaf.brokeAt
+            local target=leaf.sign==1 and 13 or 48
+            angle=target+(78-target)*math.exp(-5*t)*math.cos(9*t)
+        else
+            leaf.brokeAt=nil
+        end
+        if reset then angle=78 end
+        if angle~=leaf.angle and W.valid(leaf.actor) then
+            leaf.angle=angle
+            local rot=Loco.composeRot(leaf.rest,{Pitch=angle,Yaw=0,Roll=0})
+            leaf.actor.StaticMeshComponent:K2_SetRelativeRotation(rot,false,{},true)
+        end
+    end
+end
+
+function Colossus:showSweep(cr,level)
+    if not self.sweepSlots or cr.level==level or not W.valid(cr.actor) then return end
+    for ring,index in pairs(self.sweepSlots) do
+        local mat=loadedMaterials[ring<=level and "FurnaceEmber" or "DarkIron"]
+        if W.valid(mat) then cr.actor.StaticMeshComponent:SetMaterial(index,mat) end
+    end
+    cr.level=level
+end
+
+function Colossus:showDial(level)
+    local d=self.dial
+    if not d or level==d.level or not W.valid(d.component) then return end
+    for ring,index in pairs(d.slots) do
+        local mat=loadedMaterials[ring<=level and "FurnaceEmber" or "DarkIron"]
+        if W.valid(mat) then d.component:SetMaterial(index,mat) end
+    end
+    d.level=level
+end
+
+-- Each lock owns its material overrides. Update only on a pressure change,
+-- never once per frame or on neighbouring legs that share the same mesh.
+local function showPressure(m,part)
+    if not m.lockSlots or not W.valid(part.actor) then return end
+    local level=math.ceil(3*part.hp/part.maxHp)
+    if part.pressure==level then return end
+    local c=part.actor.StaticMeshComponent
+    if not W.valid(c) then return end
+    for row,index in pairs(m.lockSlots) do
+        local mat=loadedMaterials[row<=level and "FurnaceEmber" or "DarkIron"]
+        if W.valid(mat) then c:SetMaterial(index,mat) end
+    end
+    part.pressure=level
 end
 
 function Colossus:getDeckPoint(localPt)
@@ -347,6 +432,20 @@ function Colossus:baseRise(actor,playerPos)
     return 0
 end
 
+-- World velocity of the material point under the boots, including
+-- rotation about the hull centre. Only the rigid deck shares this frame.
+function Colossus:deckVelocity(actor,pos)
+    local dt=self.stepDt
+    if not self.lastDeckOrigin or not dt or dt<0.001 or dt>0.1 then return end
+    local info=self.tracked[actor:GetAddress()]
+    if not info or not (info.isHullChild or info.role=="hull") then return end
+    local q=Loco.worldToLocal(pos,self:getHullFrame())
+    local prev=Loco.localToWorld(q,self.lastDeckOrigin,self.lastDeckRot)
+    local delta=add(pos,prev,-1)
+    if W.len(delta)>dt*2100 then return end
+    return v(delta.X/dt,delta.Y/dt,delta.Z/dt)
+end
+
 function Colossus:announce(text,duration)
     self.bannerText=text
     self.bannerUntil=(self.time or 0)+(duration or 3.5)
@@ -434,7 +533,7 @@ function Colossus:ringSummitBell(p,wp,source)
     local now=self.time or 0
     if now<(self.summitBellAt or 0) then
         local rem=math.ceil((self.summitBellAt or 0)-now)
-        self:feedbackHit(p,wp,string.format("GREAT BELL RECOVERING (%ds)",rem),nil,nil,false)
+        self:feedbackHit(p,wp,string.format("SUMMIT BELL RECOVERING (%ds)",rem),nil,nil,false)
         return false
     end
     self.summitBellAt=now+8.0
@@ -442,17 +541,9 @@ function Colossus:ringSummitBell(p,wp,source)
     local bellWp=wp or self:getDeckPoint(v(-400,-700,8250))
     W.vfx(p,"sparks",bellWp,2.4)
     W.vfx(p,"dustWide",daisWp,3.2)
-    -- Radial golden spark ring around the 22 m summit dais so the resonance shockwave is visibly unmistakable!
-    for i=1,8 do
-        local a=i*math.pi/4
-        W.vfx(p,"sparks",add(daisWp,v(1100*math.cos(a),1100*math.sin(a),140)),1.8)
-    end
-    self.summitBellWaveAge=0
-    self.summitBellWavePos=daisWp
     W.fxAt(p,"bell",bellWp,0.52,1.0,"summit_bell_toll")
     W.fxAt(p,"ring",bellWp,0.42,0.85,"summit_bell_overtone")
     W.fxAt(p,"stoneShake",daisWp,0.68,0.88,"summit_bell_shake")
-    W.fxAt(p,"foghorn",bellWp,0.72,0.75,"summit_bell_horn")
     if self.lastRunState then
         self.lastRunState.dip=math.max(self.lastRunState.dip or 0,3.2)
     end
@@ -461,13 +552,14 @@ function Colossus:ringSummitBell(p,wp,source)
     if self.stats then self.stats.bellTolls=(self.stats.bellTolls or 0)+1 end
     local dm=self.dismantle
     if dm and dm.crownExposed and dm.crownCore and not dm.crownCore.destroyed and dm.crownCore.info then
-        Dismantle.hit(p,self,dm.crownCore.info,75*((self.damageDealtMult) or 1.0),"bell",daisWp,0)
-        self:announce("GREAT BELL TOLLED — CROWN CORE SHAKEN!",3.6)
+        self.zone4.coreKick=now
+        Dismantle.hit(p,self,dm.crownCore.info,75*((self.damageDealtMult) or 1.0),"bell",self:getDeckPoint(dm.crownCore.off),0)
+        self:announce("SUMMIT BELL TOLLED — CROWN CORE SHAKEN!",3.6)
     else
-        self:announce(string.format("GREAT BELL TOLLED — SUMMIT SHOCKWAVE (%d HIT)!",stunned),3.2)
+        self:announce(string.format("SUMMIT BELL TOLLED — SUMMIT SHOCKWAVE (%d HIT)!",stunned),3.2)
     end
     self:rewardSiphon(p,15,"summit_bell")
-    print(string.format("[Colossus] SUMMIT GREAT BELL tolled via %s (defenders=%d)\n",source or "weapon",stunned))
+    print(string.format("[Colossus] SUMMIT BELL tolled via %s (defenders=%d)\n",source or "weapon",stunned))
     return true
 end
 
@@ -528,6 +620,64 @@ function Colossus:isTarget(actor)
     if self.shields and self.shields[id] then return true end
     local part=self.tracked[id]
     return part and part.hp~=nil and part.hp>0 or false
+end
+
+-- The far corner of the fore landing is about 55 m from the striker.
+function Colossus:traceBell(p,eye,dir)
+    if self.impervious or not self.zone4 then return end
+    local point,_,actor,comp=W.hit(p,eye,W.add(eye,dir,5600))
+    local part=W.valid(actor) and self.tracked[actor:GetAddress()]
+    if part and part.kind=="summit_bell" then return point,actor,comp end
+end
+
+-- Keep the actual casting in flight. Its native parent still owns it,
+-- so recycling a run needs no spawned debris or extra physics bodies.
+local function shearLock(m,part,weapon)
+    local a=part.actor
+    local c=a.StaticMeshComponent
+    if not W.valid(c) or not c.RelativeLocation or not c.RelativeRotation or not part.index or not m.loco.legs then
+        a:SetActorHiddenInGame(true)
+        return
+    end
+    local leg=m.loco.legs[part.index]
+    local side=leg.spec.hip.Y/4200
+    local _,right=Loco.rotBasis(m.loco.hullRot)
+    local speed=weapon=="grapple" and 1340 or 1100
+    local origin=a:K2_GetActorLocation()
+    local rot=a:K2_GetActorRotation()
+    local rel,rr=c.RelativeLocation,c.RelativeRotation
+    part.socket={pos=v(rel.X,rel.Y,rel.Z),rot={Pitch=rr.Pitch,Yaw=rr.Yaw,Roll=rr.Roll}}
+    m.castings=m.castings or {}
+    m.castings[#m.castings+1]={part=part,age=0,origin=v(origin.X,origin.Y,origin.Z),
+        vx=right.X*speed*side,vy=right.Y*speed*side,side=side,
+        rot={Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll},
+        floor=worldAt(v(0,0,leg.seabedZ+260)).Z}
+end
+
+local function fallLocks(m,p,dt)
+    local list=m.castings
+    if not list then return end
+    for i=#list,1,-1 do
+        local d=list[i]
+        local t=d.age+dt
+        local a=d.part.actor
+        local z=d.origin.Z+520*t-490*t*t
+        local pt=v(d.origin.X+d.vx*t,d.origin.Y+d.vy*t,math.max(z,d.floor))
+        if not W.valid(a) or z<=d.floor or t>4.5 then
+            if W.valid(a) then a:SetActorHiddenInGame(true) end
+            if z<=d.floor then
+                W.vfx(p,"dustWide",pt,2.1)
+                W.fxAt(p,"waterSplash",pt,0.63,0.55,"cap_drop_"..d.part.role)
+            end
+            table.remove(list,i)
+        else
+            local rot=Loco.composeRot(d.rot,{Pitch=71*t,Yaw=35*t*d.side,Roll=146*t*d.side})
+            placeWorld(a,pt,rot,true)
+            if d.age<0.24 and t>=0.24 then W.vfx(p,"sparks",pt,1.05) end
+            d.age=t
+        end
+    end
+    if #list==0 then m.castings=nil end
 end
 
 function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
@@ -608,15 +758,17 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
     part.hp=math.max(0,part.hp-damage*mult)
     local wp=point or actor:K2_GetActorLocation()
     local legSpec=Loco.LEGS[part.index]
-    local sideSign=(legSpec and legSpec.hip.Y<0) and -1 or 1
+    Loco.strikeLeg(self.loco,part.index,damage*mult,part.hp==0)
+    showPressure(self,part)
     local legTag=legSpec and string.upper(legSpec.id) or "LEG"
     if part.hp>0 then
         -- Immediate visceral hit feedback on wounded leg lock + arm defensive steam blowout!
-        W.vfx(p,"sparks",wp,1.45)
-        W.vfx(p,"mechDmg",wp,1.1)
-        W.fxAt(p,"mechDamage",wp,0.95,0.75,"lock_hit_"..part.role)
-        W.fxAt(p,"ring",wp,1.25,0.55,"lock_clang_"..part.role)
-        Loco.stagger(self.loco,0.55,-0.45,sideSign*0.55)
+        if self.time>=(part.hitFxAt or 0) then
+            part.hitFxAt=self.time+0.065
+            W.vfx(p,"sparks",wp,1.45)
+            W.vfx(p,"mechDmg",wp,1.1)
+            W.fxAt(p,"mechDamage",wp,0.95,0.75,"lock_hit_"..part.role)
+        end
         self:feedbackHit(p,wp,"LEG LOCK "..legTag,part.hp,maxHp,mult>1)
         if not self.legVent and part.index then
             self.legVent={legIndex=part.index,wp=wp,fuse=1.35,age=0,warned=false}
@@ -625,13 +777,16 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
         end
     else
         actor:SetActorEnableCollision(false)
-        actor:SetActorHiddenInGame(true)
-        for _,piece in ipairs(part.shell) do piece:SetActorHiddenInGame(true) end
+        shearLock(self,part,weapon)
+        if self.legVent and self.legVent.legIndex==part.index then
+            self.legVent=nil
+            W.vfx(p,"steam",wp,1.7)
+        end
+
         part.revision=(part.revision or 0)+1
-        W.vfx(p,"excavate",wp,2.4)
+        W.vfx(p,"excavate",wp,1.1)
         W.vfx(p,"sparks",wp,2.0)
         W.fxAt(p,"impactLarge",wp,0.68,1,"crust_"..part.role)
-        Loco.stagger(self.loco,2.2,-2.4,sideSign*2.8)
         local pair=self.legActors[part.index]
         if pair.ankle.hp==0 and pair.knee.hp==0 then
             if self.loco.kneelTarget==0 or self.boardTime then
@@ -658,7 +813,7 @@ end
 -- The knee axle follows IK translation but stays level as the bones scissor.
 local function kneeFrame(leg)
     local side=leg.spec.hip.Y<0 and -1 or 1
-    return Loco.localToWorld(v(0,side*1180,-330),worldAt(leg.kneePos),leg.footRot),leg.footRot
+    return Loco.localToWorld(v(0,side*1180,-330),worldAt(leg.kneePos),leg.levelRot),leg.levelRot
 end
 
 function Colossus:toggleKneel()
@@ -677,10 +832,73 @@ function Colossus:setMode(mode)
     print("[Colossus] mode -> ",mode,"\n")
 end
 
+-- Damped rotation about the Crown's fixed lower bearing.
+local function rockAxis(angle,velocity,dt)
+    local decay=math.exp(-5*dt)
+    local c,s=math.cos(13*dt),math.sin(13*dt)/13
+    return decay*(angle*c+(velocity+5*angle)*s),
+        decay*(velocity*c-(194*angle+5*velocity)*s)
+end
+
 function Colossus:applyTransforms(teleport)
     local loco=self.loco
     local hp,hr=self:getHullFrame()
     placeWorld(self.hullRoot,hp,hr,teleport)
+    local z=self.zone4
+    if z and W.valid(z.summitBell) then
+        local gone=self.collapse and (self.collapse.beat or 0)>=1 or false
+        if gone~=z.bellGone then
+            z.bellGone=gone
+            for _,a in ipairs({z.summitBell,z.bow,z.waist}) do
+                if a.SetActorEnableCollision then a:SetActorEnableCollision(not gone) end
+            end
+            z.summitBell:SetActorHiddenInGame(gone)
+            for _,a in ipairs(z.collars) do a:SetActorHiddenInGame(gone) end
+        end
+        local left=math.max(0,(self.summitBellAt or 0)-self.time)
+        local lit=left==0 and not gone and not self.impervious
+        if lit~=z.bandLit or teleport then
+            z.readyBand:SetActorHiddenInGame(not lit)
+            z.bandLit=lit
+        end
+        if left>0 or z.swinging or teleport then
+            local age=8-left
+            local angle=48*math.sin(5.6*age)*math.exp(-0.39*age)*(left/8)
+            local rot=Loco.composeRot(hr,{Pitch=angle,Yaw=0,Roll=0})
+            local pivot=Loco.localToWorld(v(-400,-700,8700),hp,hr)
+            placeWorld(z.summitBell,Loco.localToWorld(v(0,0,-450),pivot,rot),rot,true)
+            z.swinging=left>0
+        end
+        -- Rock the exposed vessel about its foot. Its collision follows the
+        -- casting, then returns to the native hull attachment at rest.
+        if z.coreKick or z.coreRock then
+            local core=self.dismantle.crownCore
+            local age=self.time-(z.coreKick or self.time)
+            if gone or core.destroyed or teleport then z.coreKick,z.coreRock=nil,nil end
+            if age<0 or age>=1.8 or left==0 then z.coreKick=nil end
+            local pitch=z.coreKick and 11*math.sin(10*age)*math.exp(-2.8*age) or 0
+            local roll=0
+            local rock=z.coreRock
+            if rock then
+                local dt=self.stepDt or 0
+                rock.pitch,rock.pv=rockAxis(rock.pitch,rock.pv,dt)
+                rock.roll,rock.rv=rockAxis(rock.roll,rock.rv,dt)
+                if math.abs(rock.pitch)+math.abs(rock.roll)+math.abs(rock.pv)+math.abs(rock.rv)<0.05 then
+                    z.coreRock=nil
+                else
+                    pitch,roll=pitch+rock.pitch,rock.roll
+                end
+            end
+            local rot=Loco.composeRot(hr,{Pitch=pitch,Yaw=0,Roll=roll})
+            local foot=Loco.localToWorld(W.add(core.off,v(0,0,-650)),hp,hr)
+            placeWorld(core.actor,Loco.localToWorld(v(0,0,650),foot,rot),rot,true)
+        end
+        local light=W.valid(z.summitLamp) and z.summitLamp.PointLightComponent
+        if W.valid(light) and light.SetIntensity then
+            local flash=math.max(0,1-(8-left)/0.28)
+            light:SetIntensity(gone and 0 or 3200+18800*(1-left/8)^3+120000*flash)
+        end
+    end
     if self.lensRot and W.valid(self.lens) then
         -- The crown is torn away at the first collapse beat.
         local gone=self.collapse and (self.collapse.beat or 0)>=1 or false
@@ -775,11 +993,22 @@ function Colossus:reset(cycleConfig)
     local hpScale=(self.config and self.config.hpScale) or 1.0
     self.boardTime=nil
     self.wave=nil
+    self.castings=nil
+    self.stepEcho=nil
     self.stage="hunt"
     for _,info in pairs(self.tracked) do
         if info.hp~=nil and not info.kind then
             info.hp=math.floor(100*hpScale+0.5)
+            info.maxHp=info.hp
+            showPressure(self,info)
+            if info.socket then
+                local c=info.actor.StaticMeshComponent
+                c:K2_SetRelativeLocation(info.socket.pos,false,{},true)
+                c:K2_SetRelativeRotation(info.socket.rot,false,{},true)
+                info.socket=nil
+            end
             info.ripProgress=0
+            info.hitFxAt=nil
             info.actor:SetActorHiddenInGame(false)
             for _,piece in ipairs(info.shell) do piece:SetActorHiddenInGame(false) end
             info.actor:SetActorEnableCollision(true)
@@ -793,6 +1022,7 @@ function Colossus:reset(cycleConfig)
     Atmosphere.reset(self)
     Warden.reset(self)
     Boss.reset(self)
+    shutterPose(self,nil,true)
     Loco.reset(self.loco,"stride")
     self:applyMutator(self.mutatorSpec or MUTATORS[1])
     self.bannerText=self:openingBanner()
@@ -801,15 +1031,16 @@ function Colossus:reset(cycleConfig)
     self.targetUntil=0
     self.legVent=nil
     self.summitBellAt=0
-    self.summitBellWaveAge=nil
-    self.summitBellWavePos=nil
-    if self.summitBellRing then W.destroy(self.summitBellRing) self.summitBellRing=nil end
+    self.bellPull=nil
     self.armorFxAt=0
     self.armorHintAt=0
     self.lockFlareAt=1.5
     self.lastPlayerPos=nil
     self.generation=self.generation+1
     self.time=0
+    self.burstAt=nil
+    if W.scrapeBursts then W.scrapeBursts(self,false) W.scrapeBursts(self,true) end
+    self.lastDeckOrigin,self.lastDeckRot=nil,nil
     self.prevHullZ=self.loco.hullPos.Z
     self.hullVelZ=0
     self.footfalls=0
@@ -821,11 +1052,11 @@ function Colossus:reset(cycleConfig)
 end
 
 function Colossus:clear()
+    if W.scrapeBursts then W.scrapeBursts(self,false) end
     clearSpray(self)
     Atmosphere.clear(self)
     Warden.clear(self)
     Boss.clear(self)
-    if self.summitBellRing then W.destroy(self.summitBellRing) self.summitBellRing=nil end
     Collapse.clear(self)
     Hazards.clear(self)
     Dismantle.clear(self)
@@ -844,60 +1075,28 @@ end
 
 function Colossus:tick(p,pos,dt,ground,runState)
     self.time=self.time+dt
+    if W.ageBursts then W.ageBursts(self) end
     self.stepDt=dt
     self.lastPlayerPos=pos
     self.lastRunState=runState
-    -- Summit Great Bell readiness glow + expanding golden shockwave ring on toll.
-    if self.zone4 and W.valid(self.zone4.summitLamp) and W.valid(self.zone4.summitLamp.PointLightComponent) then
-        local slc=self.zone4.summitLamp.PointLightComponent
-        local ready=(self.time or 0)>=(self.summitBellAt or 0)
-        if self.summitBellWaveAge~=nil then
-            self.summitBellWaveAge=self.summitBellWaveAge+dt
-            if self.summitBellWaveAge<0.45 and self.summitBellWavePos then
-                local t=self.summitBellWaveAge/0.45
-                local r=220+2100*t
-                if not W.valid(self.summitBellRing) then
-                    self.summitBellRing=W.box(p,self.summitBellWavePos,v(r*2,r*2,24),"beacon",false,true)
-                end
-                if W.valid(self.summitBellRing) then
-                    if self.summitBellRing.K2_SetActorLocationAndRotation then
-                        self.summitBellRing:K2_SetActorLocationAndRotation(self.summitBellWavePos,{Pitch=0,Yaw=0,Roll=0},false,{},true)
-                    end
-                    if self.summitBellRing.SetActorScale3D then
-                        self.summitBellRing:SetActorScale3D(v((r*2)/100,(r*2)/100,0.22*(1-0.5*t)))
-                    end
-                end
-                pcall(slc.SetLightColor,slc,{R=1.0,G=0.92,B=0.45,A=1},false)
-                pcall(slc.SetIntensity,slc,180000*(1-t)+14000)
-            else
-                self.summitBellWaveAge=nil
-                if self.summitBellRing then W.destroy(self.summitBellRing) self.summitBellRing=nil end
-            end
-        elseif ready then
-            local gPulse=0.85+0.30*math.sin((self.time or 0)*2.8)
-            pcall(slc.SetLightColor,slc,{R=1.0,G=0.68,B=0.18,A=1},false)
-            pcall(slc.SetIntensity,slc,22000*gPulse)
-        else
-            pcall(slc.SetLightColor,slc,{R=0.75,G=0.25,B=0.05,A=1},false)
-            pcall(slc.SetIntensity,slc,5500)
-        end
-    end
     -- Defensive leg steam blowout: triggered shortly after player wounds a leg lock.
+    if self.impervious or self.stage=="collapse" or self.stage=="escaped" or self.stage=="failed" then
+        self.legVent=nil
+    end
     if self.legVent then
         local lv=self.legVent
         lv.age=lv.age+dt
         local leg=self.loco and self.loco.legs and self.loco.legs[lv.legIndex]
         local wp=(leg and worldAt(leg.anklePos)) or lv.wp
         if lv.age<lv.fuse then
-            if not lv.warned or lv.age>0.55 then
+            if not lv.warned or math.floor((lv.age-dt)/0.28)<math.floor(lv.age/0.28) then
                 lv.warned=true
-                if math.floor((lv.age-dt)/0.28)<math.floor(lv.age/0.28) then
-                    -- 4-way radial warning steam + spark jets around the wounded ankle so the 11.5 m blast zone reads clearly!
-                    W.vfx(p,"steam",add(wp,v(0,0,180)),2.0)
-                    for i=1,4 do
-                        local a=i*math.pi/2+lv.age*1.2
-                        W.vfx(p,"sparks",add(wp,v(520*math.cos(a),520*math.sin(a),140)),1.35)
-                    end
+                -- Mark the actual blast perimeter from the first frame.
+                local u=lv.age/lv.fuse
+                W.vfx(p,"steam",add(wp,v(0,0,180)),1.1+u)
+                for i=1,4 do
+                    local a=i*math.pi/2+lv.age*1.2
+                    W.vfx(p,"sparks",add(wp,v(1150*math.cos(a),1150*math.sin(a),40)),1+0.6*u)
                 end
             end
         else
@@ -951,6 +1150,16 @@ function Colossus:tick(p,pos,dt,ground,runState)
     end
     -- Stagger concentric dust + coastal spray rings past the 22 m sole, anchored at touchdown.
     if self.spray and self.time>=self.sprayEnd then clearSpray(self) end
+    local echo=self.stepEcho
+    if echo and self.time>=echo.at then
+        self.stepEcho=nil
+        W.fxAt(p,"thunder",echo.pos,0.75+0.07*echo.force,0.4+0.25*echo.force,"col_thunder_"..echo.leg)
+        if pos and runState then
+            local d=W.len(add(pos,echo.pos,-1))
+            local rumble=math.max(0,1-d/26000)*(0.55+0.75*echo.force)
+            runState.dip=math.max(runState.dip or 0,rumble)
+        end
+    end
     local wave=self.wave
     if wave and self.time>=wave.nextAt then
         for i=1,8 do
@@ -977,9 +1186,11 @@ function Colossus:tick(p,pos,dt,ground,runState)
         W.fxAt(p,"machineFar",hp,curKneelTarget>0.5 and 0.74 or 0.88,0.76,"col_kneel_drive")
     end
     self.lastKneelTarget=curKneelTarget
+    self.lastDeckOrigin,self.lastDeckRot=self:getHullFrame()
     Loco.step(self.loco,dt,function(rx,ry) return self:sampleSeabed(rx,ry,p) end)
     local curBell=self.loco.bellAngle or 0
-    if prevBell*curBell<0 and math.abs(curBell-prevBell)>0.0005 and self.time>=(self.bellTollAt or 0) then
+    if not (self.boss and (self.boss.bellPhase=="windup" or self.boss.bellBlastAge))
+        and prevBell*curBell<0 and math.abs(curBell-prevBell)>0.0005 and self.time>=(self.bellTollAt or 0) then
         self.bellTollAt=self.time+6.0
         local bp=worldAt(self.loco.bellHinge)
         W.fxAt(p,"bell",bp,0.72,0.82,"col_bell_toll")
@@ -998,6 +1209,22 @@ function Colossus:tick(p,pos,dt,ground,runState)
     end
     self.hullVelZ=dt>1e-4 and (self.loco.hullPos.Z-prevZ)/dt or 0
     self.prevHullZ=self.loco.hullPos.Z
+    -- Bias the shared hinge before placing both the bronze and its boarding stirrups.
+    local toll=self.boss
+    if toll and toll.bellPhase=="windup" then
+        local t=math.min(2.4,toll.bellAge+dt)
+        local u=math.min(1,t/2.05)
+        local drop=math.max(0,(t-2.05)/0.35)
+        self.bellPull=14*u*u*(3-2*u)*(1-drop*drop)
+        if t>=2.4 then self.bellPull=nil end
+    elseif self.bellPull then
+        -- Sabotage or losing the deck releases the chain without a hit.
+        self.bellPull=self.bellPull*math.exp(-dt*5.5)
+        if self.bellPull<0.015 then self.bellPull=nil end
+    end
+    if self.bellPull then
+        self.loco.bellRot=Loco.composeRot(self.loco.bellRot,{Pitch=self.bellPull,Yaw=0,Roll=0})
+    end
     self:applyTransforms(false)
 
     Atmosphere.tick(p,self,pos,dt)
@@ -1005,12 +1232,20 @@ function Colossus:tick(p,pos,dt,ground,runState)
     if self.impervious then
         Hazards.tickScenery(self,p,pos,dt)
     else
-        Hazards.tick(self,p,pos,dt,runState)
         Dismantle.tick(self,p,dt)
-        Warden.tick(p,self,pos,dt)
         Boss.tick(self,p,pos,ground,dt,runState)
+        Hazards.tick(self,p,pos,dt,runState)
+        Warden.tick(p,self,pos,dt)
+        local b=self.boss
+        if b then
+            local level=b.eyeBlinded and -1 or b.eyePhase=="fire" and 3
+                or b.eyePhase=="charge" and math.min(3,1+math.floor(b.eyeAge/0.7)) or 0
+            self:showDial(level)
+            shutterPose(self,b,false)
+        end
         Collapse.tick(p,self,pos,ground,dt,runState)
     end
+    fallLocks(self,p,dt)
     -- Footfall VFX & attenuated deep coastal bass impacts + bay water splash.
     for _,ev in ipairs(self.loco.events) do
         if ev.kind=="footfall" then
@@ -1019,7 +1254,12 @@ function Colossus:tick(p,pos,dt,ground,runState)
             clearSpray(self)
             self.spray={}
             self.sprayEnd=self.time+1.6
+            -- The sole displaces water first. The shock then travels
+            -- through the strut and the low report reaches shore last.
             self.wave={pos=wp,nextAt=self.time+0.04,ring=1}
+            local dist=pos and W.len(add(pos,wp,-1)) or 0
+            self.stepEcho={pos=wp,leg=ev.leg,at=self.time+0.18+math.min(0.65,dist/34300),
+                force=math.min(1,ev.impact or 1)}
             if not self.impervious then Hazards.onFootfall(p,self,wp,pos,runState) end
             W.vfx(p,"dustWide",add(wp,v(0,0,110)),4.8)
             W.vfx(p,"steam",add(wp,v(0,0,150)),3.6)
@@ -1027,7 +1267,6 @@ function Colossus:tick(p,pos,dt,ground,runState)
             W.fxAt(p,"mechStep",wp,0.68,0.95,"col_step_"..ev.leg)
             W.fxAt(p,"waterSplash",wp,0.75,0.82,"col_splash_"..ev.leg)
             W.fxAt(p,"impactLarge",wp,0.52,0.85,"col_impact_"..ev.leg)
-            W.fxAt(p,"thunder",wp,0.82,0.72,"col_thunder_"..ev.leg)
             local creakKey=(self.footfalls%3==0) and "creak2" or ((self.footfalls%3==1) and "creak3" or "creak")
             W.fxAt(p,creakKey,add(wp,v(0,0,3500)),0.58,0.68,"col_creak_"..ev.leg)
             if self.footfalls%4==0 then
@@ -1040,6 +1279,21 @@ function Colossus:tick(p,pos,dt,ground,runState)
                     local shake=(1-dist/25000)*3.8
                     runState.dip=math.max(runState.dip or 0,shake)
                 end
+            end
+        elseif ev.kind=="settle" then
+            -- All four struts take the hull's weight at once: water and silt
+            -- burst from every pad and the frame groans from the keel up.
+            local hull=worldAt(self.loco.hullPos)
+            for _,leg in ipairs(self.loco.legs) do
+                local wp=worldAt(leg.footPos)
+                W.vfx(p,"dustWide",add(wp,v(0,0,110)),ev.kneel and 4.2 or 2.6)
+                if ev.kneel then W.vfx(p,"steam",add(wp,v(0,0,160)),3.0) end
+            end
+            W.fxAt(p,ev.kneel and "impactLarge" or "mechStep",hull,ev.kneel and 0.42 or 0.6,0.9,"col_settle")
+            W.fxAt(p,"creak2",add(hull,v(0,0,-1800)),ev.kneel and 0.5 or 0.64,0.8,"col_settle_creak")
+            if runState and pos and ev.kneel then
+                local dist=W.len(add(pos,hull,-1))
+                if dist<20000 then runState.dip=math.max(runState.dip or 0,(1-dist/20000)*2.6) end
             end
         end
     end
@@ -1075,12 +1329,14 @@ function C.build(p,f)
     },Colossus)
     f.machine=self
     C.activeMachine=self
+    if W.scrapeBursts then W.scrapeBursts(self,true) end
 
     local function keep(a)
         f.actors[#f.actors+1]=a
         return a
     end
 
+    self.dial=nil
     coastalSlots=0
     bayMats={}
     local boundSlots=0
@@ -1102,13 +1358,16 @@ function C.build(p,f)
                     end
                     if c.SetGenerateOverlapEvents then c:SetGenerateOverlapEvents(false) end
                 end
-                boundSlots=boundSlots+applySlotMaterials(a,key)
+                boundSlots=boundSlots+applySlotMaterials(a,key,self)
                 return keep(a)
             end
         end
         self.proxyCount=self.proxyCount+1
         return keep(W.box(p,pos,proxySize or v(1000,1000,1000),proxyMat or "concrete",isSolid,false,rot))
     end
+    self.serviceKit=loadedClasses.hatch and loadedClasses.drum and true or false
+    self.sweepKit=loadedClasses.sweep and true or false
+    self.frameKit=loadedClasses.frame and true or false
     self.spawnPart=spawnPart
     self.spawnTransient=function(key,pos,rot,proxySize,proxyMat,solid)
         local isSolid=solid~=false
@@ -1128,7 +1387,7 @@ function C.build(p,f)
                     end
                     if c.SetGenerateOverlapEvents then c:SetGenerateOverlapEvents(false) end
                 end
-                applySlotMaterials(a,key)
+                applySlotMaterials(a,key,self)
                 return a
             end
         end
@@ -1161,6 +1420,7 @@ function C.build(p,f)
         self:registerActor(a,hs.role,true,hs.off)
     end
 
+    self:showDial(0)
     -- Keep the sheave pivot on the bow even during collapse and replay resets.
     if loadedClasses.grab then
         local pivot=v(12350,0,2830)
@@ -1276,11 +1536,13 @@ function C.build(p,f)
             local info=self.tracked[a:GetAddress()]
             info.index=i
             info.hp=100
+            info.maxHp=info.hp
+            showPressure(self,info)
             info.shell={a}
             parts[name]=info
         end
-        cap("ankle",parts.foot,worldAt(leg.anklePos),v(0,side*1160,-280))
-        cap("knee",landing,kp,v(0,-side*300,350))
+        cap("ankle",parts.foot,worldAt(leg.anklePos),v(0,side*1040,0))
+        cap("knee",landing,kp,v(0,-side*90,350))
         for tier,off in ipairs({
             v(leg.spec.hip.X,side*4920,-2180),
             v(leg.spec.hip.X-leg.spec.bend*900,side*3880,-990),
@@ -1300,7 +1562,22 @@ function C.build(p,f)
         local r=tilt and Loco.composeRot(rot,tilt) or rot
         local isCyl=cyl or (mat=="cable" and size.Z>size.X*2 and size.Z>size.Y*2)
         local a
-        if role=="crown_core" and loadedClasses.vessel then
+        local service=role and (role:match("^cover_") and "hatch" or role:match("^sys_") and "drum")
+        local boiler=role and (role:match("^boiler_grate_") and "hatch" or role:match("^boiler_valve_") and "drum")
+        service=service or boiler
+        if role and role:match("^ord_") and loadedClasses.bottle then
+            a=spawnPart("bottle",pos,r,size,mat,true)
+        elseif role and (role:match("^pin_") or role:match("^cargo_pin_")) and loadedClasses.fuse then
+            local facing=role:match("^cargo_pin_") and -1 or 1
+            r=Loco.composeRot(rot,{Yaw=(off.Y<0 and 90 or -90)*facing})
+            a=spawnPart("fuse",pos,r,size,mat,true)
+        elseif service and loadedClasses[service] then
+            local turn={Yaw=(off.Y<0 and 90 or -90)*(boiler and -1 or 1),Pitch=0,Roll=0}
+            r=Loco.composeRot(rot,turn)
+            a=spawnPart(service,pos,r,size,mat,true)
+            local native=service=="hatch" and v(65,380,420) or v(340,340,380)
+            a:SetActorScale3D(v(size.Y/native.X,size.X/native.Y,size.Z/native.Z))
+        elseif role=="crown_core" and loadedClasses.vessel then
             a=spawnPart("vessel",pos,r,size,mat,true)
         elseif role and role:find("^crown_shutter") and loadedClasses.shutter then
             local facing=role=="crown_shutter_aft" and Loco.composeRot(r,{Yaw=180,Pitch=0,Roll=0}) or r
@@ -1340,6 +1617,17 @@ function C.build(p,f)
     Atmosphere.build(self)
     Warden.build(self)
     Boss.build(self,p,fixed,linked,keep)
+    if loadedClasses.leaf and loadedClasses.prow then
+        local pivot=v(10070,0,-656)
+        self.leaves={}
+        for _,sign in ipairs({1,-1}) do
+            local rest={Pitch=-18.335,Yaw=0,Roll=sign==1 and 0 or 180}
+            local rot=Loco.composeRot(rest,{Pitch=78,Yaw=0,Roll=0})
+            local leaf=spawnPart("leaf",Loco.localToWorld(pivot,hp,hr),Loco.composeRot(hr,rot),nil,"iron",false)
+            self:attachToHull(leaf,pivot,rot)
+            self.leaves[#self.leaves+1]={actor=leaf,rest=rest,sign=sign}
+        end
+    end
 
     -- Authentic Metal Garden living coastal overgrowth rooted deeply into broad mossy concrete terraces
     -- (zero floating roof pinwheels or edge-perched trees; 0 extra movers).

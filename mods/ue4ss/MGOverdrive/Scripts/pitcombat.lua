@@ -2,6 +2,7 @@
 local W=require("world")
 local add,v,len,unit=W.add,W.v,W.len,W.unit
 local Pack=require("pack")
+local Records=require("records")
 local P={regroup=Pack.reset}
 local health="Current Player Health"
 function P.start(p,s,layout)
@@ -170,6 +171,12 @@ function P.tick(p,s,dt,pos)
         local clear=true
         for _,e in ipairs(s.enemies) do if not e.dead then clear=false break end end
         if clear then
+            if s.wave==5 and not s.wave5Recorded and s.arena and s.arena.name then
+                s.wave5Recorded=true
+                local rec=Records.record(s.arena.name,s.time or 0)
+                print(string.format("[%s] 5-WAVE CLEAR time=%.1fs medal=%s pb=%.1fs%s\n",
+                    s.arena.name,s.time or 0,rec.medal,rec.bestTime or 0,rec.isNewBest and " (NEW PB!)" or ""))
+            end
             s.waveAt=s.waveAt or s.time+2.5
             if s.time>=s.waveAt then
                 s.waveAt=nil

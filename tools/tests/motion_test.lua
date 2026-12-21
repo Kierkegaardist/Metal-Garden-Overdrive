@@ -539,5 +539,55 @@ for _,scenario in ipairs({"hold","early","ceiling","dead","cover"}) do
     check("single contact "..scenario,kicks-before==(scenario=="hold" and 1 or 0))
     check("release clears "..scenario,not state.grip)
 end
+-- Water surface filtering and swimming grapple breach.
+do
+    E.resolve=function() end
+    local waterActor={IsValid=function() return true end,GetFullName=function() return "StaticMeshActor /Game/CustomContent/Maps/Sublevel_02.SM_WaterPlane_Sublevel02" end}
+    local rockActor={IsValid=function() return true end,GetFullName=function() return "StaticMeshActor /Game/CustomContent/Maps/Sublevel_02.SM_Cliff_01" end}
+    check("water surface detected",G.isWaterSurface(waterActor,nil) and not G.isWaterSurface(rockActor,nil))
+    check("swimming detection covers mode 4 and bp flag",
+        G.isSwimming({CharacterMovement={MovementMode=4}})
+        and G.isSwimming({CharacterMovement={MovementMode=5},["Is Player Swimming?"]=true})
+        and not G.isSwimming({CharacterMovement={MovementMode=5},["Is Player Swimming?"]=false})
+        and not G.isSwimming({CharacterMovement={MovementMode=3}}))
+    local state={time=0}
+    local hits=0
+    W.hit=function(_,a,b,ign,ignored)
+        hits=hits+1
+        if ignored and #ignored>=2 then return V(0,0,1600),V(0,0,-1),rockActor,nil end
+        return V(0,0,180),V(0,0,1),waterActor,nil
+    end
+    G.cast(pawn,state,zero,V(0,0,1))
+    check("cast traces through water plane",state.grip and state.grip.anchor.Z==1600 and hits==2)
+    -- Obstruction trace through water plane must not release the grapple.
+    local stopCount,setMode,splashCount,vfxCount=0,nil,0,0
+    local oldFxAt,oldVfx=W.fxAt,W.vfx
+    W.fxAt=function(_,key) if key=="waterSplash" then splashCount=splashCount+1 end end
+    W.vfx=function(_,key) if key=="steam" then vfxCount=vfxCount+1 end end
+    local swimPawn={
+        IsValid=function() return true end,
+        CharacterMovement={MovementMode=5,Velocity=zero,SetMovementMode=function(self,m) setMode=m self.MovementMode=m end},
+        ["Is Player Swimming?"]=true,
+        ["Can Player Swim in Current Water Volume?"]=true,
+        ["Stop Swimming"]=function(self) stopCount=stopCount+1 self["Is Player Swimming?"]=false end,
+        CapsuleComponent=pawn.CapsuleComponent,
+    }
+    W.hit=function(_,a,b,ign,ignored)
+        if ignored and #ignored>=2 then return nil end
+        return V(0,0,120),V(0,0,1),waterActor,nil
+    end
+    state.grip.player=swimPawn
+    state.time=0.5
+    G.tick(swimPawn,state,1/60,zero,V(0,0,1),V(0,1,0),zero,zero,zero,false)
+    check("water plane does not obstruct grapple",state.grip and not state.grip.release)
+    check("grapple exits swimming cleanly",stopCount==1 and setMode==3 and not swimPawn["Is Player Swimming?"]
+        and not swimPawn["Can Player Swim in Current Water Volume?"] and state.swimRestore)
+    check("grapple water breach lifts and triggers fx",
+        swimPawn.CharacterMovement.Velocity.Z>=380 and (state.waterBreachUntil or 0)>state.time
+        and splashCount==1 and vfxCount==1)
+    G.restoreWater(swimPawn,state)
+    check("restoreWater re-enables swimming",swimPawn["Can Player Swim in Current Water Volume?"]==true and not state.swimRestore)
+    W.fxAt,W.vfx=oldFxAt,oldVfx
+end
 print(string.format("%d passed, %d failed", pass, fail))
 return fail

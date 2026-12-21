@@ -19,7 +19,7 @@ local L=require("colossus_loco")
 local v=W.v
 local Z={}
 
-Z.budget=85
+Z.budget=104
 Z.landings={fore=v(3300,0,1452.5),aft=v(-3300,0,1452.5)}
 
 local T1,T2=350,800
@@ -71,35 +71,46 @@ function Z.build(m,p,keep,fixed)
             light:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
             return light
         end
+        local function prop(key,x,y,z,scale,tilt)
+            if not W.mesh then return nil end
+            count=count+1
+            local wp=L.localToWorld(at(x,y,z),hp,hr)
+            local wr=tilt and L.composeRot(hr,{Pitch=s*(tilt.Pitch or 0),Yaw=(tilt.Yaw or 0)+(s==-1 and 180 or 0),Roll=tilt.Roll or 0}) or hr
+            local a=keep(W.mesh(p,key,wp,scale,wr,false))
+            if W.valid(a) and a.K2_AttachToActor then
+                a:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
+            end
+            return a
+        end
 
         -- 1. Gangway off the Zone 2 rim (y 4435..5765, top 350) onto the quay.
         route.gangway=put(0,3792,300,v(760,1285,100),"grate","z3gangway")
         for _,k in ipairs({-1,1}) do
             put(k*360,3792,410,v(36,1285,120),"iron")
         end
-        put(0,3792,352,v(24,1200,8),"amber")
+        put(0,3792,352,v(42,1200,8),"stripes")
 
-        -- 2. Lower tier: outboard quay and the crane yard, steel plinths.
-        route.quay=plinth(-380,4900,2200,3150,T1,"hullLight","z3quay")
-        route.yard=plinth(2760,4900,-800,2200,T1,"hullLight","z3yard")
+        -- 2. Lower tier: outboard quay and the crane yard, brutalist poured-cement monoliths.
+        route.quay=plinth(-380,4900,2200,3150,T1,"cement","z3quay")
+        route.yard=plinth(2760,4900,-800,2200,T1,"cement","z3yard")
         put(3830,2200,T1+4,v(2140,90,10),"stripes")
 
-        -- 3. Ruin terrace, reached by a broad outboard ramp off the yard.
-        route.rampart=ramp(2760,T1,4300,T2,-1950,2300,800,"hullLight","z3ramp")
-        route.ruins=plinth(4300,6300,-3100,-800,T2,"hullLight","z3ruins")
+        -- 3. Ruin terrace, reached by a broad outboard cement ramp off the yard.
+        route.rampart=ramp(2760,T1,4300,T2,-1950,2300,800,"cement","z3ramp")
+        route.ruins=plinth(4300,6300,-3100,-800,T2,"cementMoss","z3ruins")
         put(5300,-860,T2+5,v(2000,110,12),"stripes")
-        -- Ruins: split parapet, leaning stub, fallen column, heaved slab.
-        put(5300,-2980,T2+350,v(1600,180,700),"hullLight","z3ruinwall")
-        put(6080,-1900,T2+240,v(170,700,480),"hullLight","z3ruinstub",{Pitch=10})
+        -- Ruins: weathered mossy concrete parapet, leaning stub, fallen column, heaved slab.
+        put(5300,-2980,T2+350,v(1600,180,700),"cementMoss","z3ruinwall")
+        put(6080,-1900,T2+240,v(170,700,480),"cementMoss","z3ruinstub",{Pitch=10})
         put(5000,-1800,T2+118,v(1200,240,240),"iron","z3column",{Pitch=6})
-        put(5800,-2350,T2+70,v(600,600,140),"hullLight","z3rubble",{Pitch=-12})
+        put(5800,-2350,T2+70,v(600,600,140),"cementDark","z3rubble",{Pitch=-12})
 
         -- 4. Crown approach: elevated grate ramp from the ruin terrace to the
         -- interface landing. Rises 700 over 2100 (18.4 deg).
         route.approach=ramp(5800,T2,3700,LAND_TOP,-25,1550,120,"grate","z3approach")
-        put(5750,0,(T2-60)/2,v(300,300,T2-60),"hullLight","z3pier")
+        put(5750,0,(T2-60)/2,v(300,300,T2-60),"cementDark","z3pier")
         local mid=(T2+LAND_TOP)/2
-        put(4750,-25,mid+4,v(2230,24,10),"amber",nil,{Pitch=-math.deg(math.atan((LAND_TOP-T2)/2100))})
+        put(4750,-25,mid+4,v(2230,48,10),"stripes",nil,{Pitch=-math.deg(math.atan((LAND_TOP-T2)/2100))})
 
         -- 5. Landing for the Crown switchback.
         local landing,lpos=put(3300,0,LAND_Z,v(800,1500,LAND_T),"grate","terrace")
@@ -108,37 +119,47 @@ function Z.build(m,p,keep,fixed)
         for _,k in ipairs({-1,1}) do
             put(3000,k*650,(T1+LAND_Z-LAND_T/2)/2,v(120,120,LAND_Z-LAND_T/2-T1),"iron","z3landpier"..(k>0 and "a" or "b"))
         end
-        put(2920,0,LAND_TOP+5,v(30,1400,12),"amber")
+        put(2920,0,LAND_TOP+5,v(34,260,12),"amber")
 
         -- 6. Crane yard: iron gantry, hook block, ore crates for cover.
         for _,x in ipairs({3000,4700}) do
             put(x,1700,(T1+2270)/2,v(180,180,2270-T1),"iron","z3cranelegs"..x)
         end
         route.crane=put(3850,1700,2330,v(1900,240,120),"rust1","z3cranebeam")
-        put(3300,1700,2450,v(320,300,120),"yellow")
+        put(3300,1700,2450,v(320,300,120),"iron")
         put(3800,1700,2080,v(30,30,380),"cable")
         put(3800,1700,1830,v(260,260,200),"iron","z3hook")
         put(3300,1300,T1+150,v(500,300,300),"rust3","z3crateA")
-        put(3300,1300,T1+450,v(380,260,300),"oxide","z3crateB")
+        put(3300,1300,T1+450,v(380,260,300),"rust1","z3crateB")
         put(4400,200,T1+150,v(500,300,300),"rust3","z3crateC")
 
-        -- 7. Sniper tower on the quay's inboard end.
-        put(4500,2700,(T1+2650)/2,v(460,460,2650-T1),"hullLight","z3tower")
+        -- 7. Brutalist concrete sniper tower on the quay's inboard end.
+        put(4500,2700,(T1+2650)/2,v(460,460,2650-T1),"cement","z3tower")
         route.nest=put(4500,2700,2700,v(860,860,100),"grate","z3nest")
-        put(4500,3100,2830,v(860,60,160),"hullLight","z3parapet")
-        put(4500,2700,2630,v(520,520,40),"amber")
+        put(4500,3100,2830,v(860,60,160),"cementMoss","z3parapet")
+        put(4500,2700,2630,v(520,520,36),"cementDark")
 
         -- 8. Grapple perch on the quay, linked by cables to nest, crane and landing.
         put(3200,2950,1000,v(160,160,1300),"iron","z3pylon")
-        route.perch=put(3200,2950,1690,v(400,400,80),"yellow","z3perch")
-        put(3200,2950,1734,v(300,40,8),"amber")
+        route.perch=put(3200,2950,1690,v(400,400,80),"deck","z3perch")
+        put(3200,2950,1734,v(160,26,8),"amber")
         cable(v(3200,2950,1720),v(4500,2700,2740))
         cable(v(4500,2250,2700),v(4700,1700,2390))
         cable(v(3000,1700,2270),v(3000,750,LAND_TOP+20))
 
-        -- 9. Light: one sodium work lamp over the landing, a tower beacon.
-        lamp(3300,0,2200,true,3600,14000)
-        lamp(4500,2700,2900,{R=1,G=0.25,B=0.08,A=1},1800,2600)
+        -- 9. Authentic Metal Garden industrial prop dressing (non-solid, native hull attachment).
+        prop("pipeComplex",4250,2700,1150,v(0.36,0.36,1.05))
+        prop("beaconMesh",4820,2980,2780,v(2.4,2.4,2.2))
+        prop("chimney",6020,-2680,T2,v(2.4,2.4,2.4))
+        prop("engine",4450,820,T1,v(0.46,0.42,0.62),{Yaw=90})
+        prop("antenna",4500,3050,2820,v(0.85,0.85,0.85))
+        prop("ventBase",3250,2550,T1,v(0.85,0.85,0.85))
+        prop("mechaEngine",5350,-2520,T2,v(0.55,0.55,0.55),{Yaw=180})
+        prop("cargoPod",3850,1220,T1,v(0.75,0.75,0.75),{Yaw=18})
+
+        -- 10. Light: one sodium work lamp over the landing, a tower beacon.
+        lamp(3300,0,2200,true,3800,15500)
+        lamp(4500,2700,2900,{R=1,G=0.25,B=0.08,A=1},1800,2800)
     end
     zone.count=count
     if count>Z.budget then print(("[OD] WARN zone3 %d actors over budget %d\n"):format(count,Z.budget)) end

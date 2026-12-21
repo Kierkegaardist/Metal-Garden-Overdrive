@@ -10,6 +10,7 @@
 --    reloaded save and written to the real slot. Graphics and keybinds go to
 --    ini files (GameUserSettings, InputSettings) and were never redirected.
 local K={}
+local Records=require("records")
 local SLOT,SCRATCH="save","MGOverdrive_Stack"
 K.SLOT,K.SCRATCH=SLOT,SCRATCH
 -- Scalar run state on BP_GameInstance_C. Settings fields are left alone.
@@ -95,6 +96,7 @@ end
 -- saved = KismetSystemLibrary:GetProjectSavedDirectory(), with a trailing slash.
 function K.startup(saved)
     dir=saved:gsub("\\","/")
+    pcall(Records.init,dir)
     local live,_,backup=paths()
     local old=read(backup)
     if not old then return end

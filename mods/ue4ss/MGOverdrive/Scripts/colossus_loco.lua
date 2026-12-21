@@ -249,6 +249,8 @@ function Loco.new(waypoints,origin)
         staggerRoll=0,
         collapseActive=false,
         collapseProgress=0,
+        wreckageActive=false,
+        wreckageProgress=0,
         bellAngle=0,
         bellVel=0,
         bellRoll=0,
@@ -310,6 +312,15 @@ function Loco.setCollapse(self,active,progress)
     end
 end
 
+function Loco.setWreckage(self,active,progress)
+    self.wreckageActive=active==true
+    self.wreckageProgress=clamp(progress or 0,0,1)
+    if self.wreckageActive then
+        self.collapseActive=false
+        self.kneelTarget=1
+    end
+end
+
 function Loco.reset(self,mode)
     self.dist=0
     self.phase=0
@@ -326,6 +337,8 @@ function Loco.reset(self,mode)
     self.staggerRoll=0
     self.collapseActive=false
     self.collapseProgress=0
+    self.wreckageActive=false
+    self.wreckageProgress=0
     self.bellAngle=0
     self.bellVel=0
     self.bellRoll=0
@@ -374,7 +387,7 @@ function Loco.step(self,dt,sampleGround)
     end
     local stagSlow=1-0.65*stagW
     local speedScale=(self.speedScale or 1.0)*stagSlow
-    local moveFactor=(not self.collapseActive and self.mode=="stride") and (1-kSmooth)*speedScale or 0
+    local moveFactor=(not self.collapseActive and not self.wreckageActive and self.mode=="stride") and (1-kSmooth)*speedScale or 0
 
     -- Advance arc-length patrol spline and gait phase smoothly.
     local stepDist=Loco.WALK_SPEED*moveFactor*dt
@@ -391,9 +404,15 @@ function Loco.step(self,dt,sampleGround)
     local yaw=self.yaw
     local walkScale=moveFactor
 
-    -- Progressive sideways capsize, pitch-down, tremor & sinking into Breakwater bay during Great Collapse.
+    -- Progressive sideways capsize, pitch-down, tremor & sinking into Breakwater bay during Great Collapse,
+    -- or settled navigable half-submerged Living Wreckage pose after the player escapes.
     local colPitch,colRoll,colDrop=0,0,0
-    if self.collapseActive then
+    if self.wreckageActive then
+        local wu=smoothstep(self.wreckageProgress or 0)
+        colPitch=-5.0*wu -- combines with -6.0 deg kneel for -11.0 deg total settled pitch
+        colRoll=22.0*wu
+        colDrop=2600*wu
+    elseif self.collapseActive then
         local cu=smoothstep(self.collapseProgress or 0)
         local tremor=math.sin((self.collapseProgress or 0)*95)*1.2*(1-0.4*cu)
         colPitch=-14.0*cu+tremor*0.4

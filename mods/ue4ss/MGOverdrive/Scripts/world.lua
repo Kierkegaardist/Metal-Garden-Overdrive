@@ -12,17 +12,55 @@ function W.unit(a)
 end
 function W.valid(a) return a and a:IsValid() end
 local cache={}
+local pinnedList,pinnedSet={},{}
+function W.pin(obj)
+    if not W.valid(obj) or not obj.GetAddress then return end
+    local addr=obj:GetAddress()
+    if pinnedSet[addr] then return end
+    pinnedSet[addr]=true
+    pinnedList[#pinnedList+1]=obj
+end
+function W.flushPins()
+    if #pinnedList==0 or not FindFirstOf then return 0 end
+    local gi=FindFirstOf("BP_GameInstance_C") or FindFirstOf("GameInstance")
+    if not W.valid(gi) then return 0 end
+    local merged,seen={},{}
+    local okRead=pcall(function()
+        local cur=gi.ReferencedObjects
+        if cur and cur.ForEach then
+            cur:ForEach(function(_,elem)
+                local o=elem and elem:get()
+                if W.valid(o) and o.GetAddress then
+                    local a=o:GetAddress()
+                    if not seen[a] then seen[a]=true merged[#merged+1]=o end
+                end
+            end)
+        end
+    end)
+    for _,o in ipairs(pinnedList) do
+        if W.valid(o) and o.GetAddress then
+            local a=o:GetAddress()
+            if not seen[a] then seen[a]=true merged[#merged+1]=o end
+        end
+    end
+    local okWrite=pcall(function() gi.ReferencedObjects=merged end)
+    if okWrite then return #merged end
+    return okRead and 0 or -1
+end
 local function asset(path,load)
     if W.valid(cache[path]) then return cache[path] end
     local name=path.."."..path:match("[^/]+$")
     local a=StaticFindObject(name)
     if load and not W.valid(a) then a=LoadAsset(name) end
+    if W.valid(a) then W.pin(a) end
     cache[path]=a
     return a
 end
 local materials={amber="Emissive_Orange",white="Emissive_White",iron="MetalRusted_02",
     deck="Metal_Floor_01",brace="MetalSupport"}
-local industrial={concrete="ConcreteBuilding_04",oxide="Pipe_Orange_02",water="Water_01",grate="Metal_Floor_02",
+local industrial={concrete="ConcreteBuilding_04",cement="Cement_06",cementDark="Cement_08",
+    cementMoss="Cement+Moss_01",cementBurn="Cement_55_burn",cementSlab="Cement_12",
+    oxide="Pipe_Orange_02",water="Water_01",grate="Metal_Floor_02",
     rust1="MetalRusted_01",rust3="MetalRusted_03",rust5="RustedMetal_05",
     support2="MetalSupport_02",hullDark="Metal_04_Abs",hullLight="Metal_02_Abs",
     yellow="Metal_Yellow_01",yellowAbs="Metal_Yellow_Abs",stripes="IndustrialStripes_01",
@@ -83,6 +121,15 @@ local sounds={
 local heavySounds={
     horn="EnemySounds/Horn_Cue",alarm="EnvironmentSounds/Alarm_Cue",
     foghorn="EnvironmentSounds/Horn_Mountain_Call_A",
+    foghorn2="EnvironmentSounds/Horn_Mountain_Call_B",
+    bell="EnvironmentSounds/Bluezone_BC0251_heavy_metal_impact_factory_door_vibrating_02_03",
+    thunder="EnvironmentSounds/Distant_Thunder",
+    stoneShake="EnvironmentSounds/Stone_Shake_Cue",
+    machineFar="EnvironmentSounds/Machine_2_Movement_Cue_FarAway",
+    heavyDoor="EnvironmentSounds/Heavy_Industrial_Door_Cue",
+    metalScreech="EnvironmentSounds/METLFric_Screeching_Metal_Rub-11_MWSFX_TM",
+    hoist="EnvironmentSounds/Cargo_Elevator_Cue",
+    steamValve="EnvironmentSounds/Steam_Valve_Close_B",
     gear="EnvironmentSounds/Gear_Large_Cue",creak="EnvironmentSounds/Metal_Creak_01_Cue",
     creak2="EnvironmentSounds/Metal_Creak_02_Cue",creak3="EnvironmentSounds/Metal_Creak_03_Cue",
     impactLarge="EnvironmentSounds/Metal_Impact_Large_Cue",
@@ -98,40 +145,88 @@ local heavySounds={
     mechTrack="EnemySounds/Mech_Tracking_Cue",
     missileFire="EnemySounds/Missile_Launcher_Cue",missileHit="EnemySounds/Missile_Explosion_Cue",
 }
+local colossalWide={
+    foghorn=true,foghorn2=true,horn=true,bell=true,thunder=true,
+    mechStep=true,waterSplash=true,roar=true,mechDeath=true,explosion=true,
+    distantCannon=true,distantImpact=true,stoneShake=true,machineFar=true,
+    heavyDoor=true,metalScreech=true,alarm=true,
+}
 local audio="/Game/CustomContent/Assets/Audio/"
 -- Movement, grapple and nearby attackers share cues. Mix identical events once.
 local last={}
 local function soundPath(key) return sounds[key] or heavySounds[key] end
-function W.fx(p,key,pitch,volume,channel)
+function W.resetAudio() last={} end
+-- Preserve 3D directionality across the 200+ m Breakwater bay without stock
+-- enemy attenuation cutting off distant colossal foghorns, bells, or footfalls.
+function W.spatializeColossal(playerPos,soundPos,volume,wide)
+    local vol=volume or 0.7
+    if not wide or not playerPos or not soundPos then return soundPos,vol end
+    local d=W.add(soundPos,playerPos,-1)
+    local dist=W.len(d)
+    if dist<=4500 then return soundPos,vol end
+    local dir=W.unit(d)
+    local projDist=math.min(5200,3200+(dist-4500)*0.08)
+    local projPos=W.add(playerPos,dir,projDist)
+    local falloff=dist>38000 and 0.15 or math.max(0.24,1-(dist-4500)/34000)
+    return projPos,vol*falloff
+end
+function W.auditAudio()
+    local loaded,missing,total=0,{},0
+    for k,rel in pairs(heavySounds) do
+        total=total+1
+        if W.valid(asset(audio..rel)) then loaded=loaded+1 else missing[#missing+1]=k end
+    end
+    for k,rel in pairs(sounds) do
+        total=total+1
+        if W.valid(asset(audio..rel)) then loaded=loaded+1 else missing[#missing+1]=k end
+    end
+    table.sort(missing)
+    return {
+        loaded=loaded,total=total,missing=missing,
+        attOk=W.valid(asset(attenuation)),
+        wideAttOk=W.valid(asset(wideAttenuation)),
+    }
+end
+function W.fx(p,key,pitch,volume,channel,cooldown)
     local path=soundPath(key)
     if not path then return end
     local id=channel or key
     local now=W.audioTime or 0
-    if last[id] and now>=last[id] and now-last[id]<0.20 then return end
+    local cd=cooldown or 0.20
+    if last[id] and now>=last[id] and now-last[id]<cd then return end
     last[id]=now
     local cue=asset(audio..path)
     if W.valid(cue) then
         StaticFindObject("/Script/Engine.Default__GameplayStatics"):PlaySound2D(p,cue,volume,pitch,0,nil,nil,false)
     end
 end
-function W.fxAt(p,key,pos,pitch,volume,channel)
+function W.fxAt(p,key,pos,pitch,volume,channel,cooldown)
     local path=soundPath(key)
     if not path then return end
     local id=channel or key
     local now=W.audioTime or 0
-    if last[id] and now>=last[id] and now-last[id]<0.20 then return end
+    local cd=cooldown or 0.20
+    if last[id] and now>=last[id] and now-last[id]<cd then return end
     last[id]=now
     local cue=asset(audio..path)
     if not W.valid(cue) then return end
     local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
-    local att=asset(attenuation)
-    if not W.valid(att) then att=asset(wideAttenuation) end
-    if pos and gs and gs.PlaySoundAtLocation then
-        local ok=pcall(gs.PlaySoundAtLocation,gs,p,cue,pos,{},volume or 0.7,pitch or 1,0,W.valid(att) and att or nil,nil,nil,nil)
+    local wide=colossalWide[key]==true
+    local att=wide and asset(attenuation) or asset(wideAttenuation)
+    if not W.valid(att) then att=wide and asset(wideAttenuation) or asset(attenuation) end
+    local playPos,playVol=pos,volume or 0.7
+    if wide and pos and p and p.K2_GetActorLocation then
+        local okLoc,pLoc=pcall(p.K2_GetActorLocation,p)
+        if okLoc and pLoc then
+            playPos,playVol=W.spatializeColossal(pLoc,pos,playVol,true)
+        end
+    end
+    if playPos and gs and gs.PlaySoundAtLocation then
+        local ok=pcall(gs.PlaySoundAtLocation,gs,p,cue,playPos,{},playVol,pitch or 1,0,W.valid(att) and att or nil,nil,nil,nil)
         if ok then return end
     end
     if gs and gs.PlaySound2D then
-        gs:PlaySound2D(p,cue,volume or 0.7,pitch or 1,0,nil,nil,false)
+        gs:PlaySound2D(p,cue,playVol,pitch or 1,0,nil,nil,false)
     end
 end
 function W.vfx(p,key,pos,scale,rot)
@@ -195,12 +290,17 @@ function W.prepare(s,course)
             asset(wideAttenuation,true)
         end
         asset(dust,true)
+        asset(vfx.steam,true)
+        asset(audio..heavySounds.waterSplash,true)
+        asset(attenuation,true)
         for key,name in pairs(materials) do
             if course or key=="amber" or key=="brace" then asset("/Game/CustomContent/Assets/MaterialInstances/MI_"..name,true) end
         end
         asset("/Game/CustomContent/Assets/Audio/PlayerControllerSounds/AdditionalJumps_Cue",true)
         asset("/Game/CustomContent/Assets/Audio/EnvironmentSounds/Implant_click_Cue",true)
         for _,name in pairs(sounds) do asset(audio..name,true) end
+        local nPinned=W.flushPins()
+        if nPinned>0 then print(string.format("[OD] pinned %d assets to GameInstance.ReferencedObjects\n",nPinned)) end
         if course then s.ready=true end
     end)
 end

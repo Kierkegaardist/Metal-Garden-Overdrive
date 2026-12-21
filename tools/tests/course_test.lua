@@ -1176,6 +1176,108 @@ do
         F.reset(p,colStage,true)
         check("m7 Shift+F8 wraps back to standard config cleanly",
             cm.config.name=="standard" and cm.stage=="hunt" and not co.failed,cm.config.name)
+
+        -- M7 3D colossal audio spatialization & 200 m bay rolloff.
+        local pOrigin=W.v(0,0,0)
+        local nearPos=W.v(2000,0,0)
+        local nearOut,nearVol=W.spatializeColossal(pOrigin,nearPos,0.9,true)
+        check("m7 audio keeps close (<45m) wide cues at exact world pos & full vol",
+            nearOut.X==2000 and math.abs(nearVol-0.9)<1e-6,nearVol)
+        local farPos=W.v(18000,6000,8000) -- ~206 m away on Breakwater beach
+        local farOut,farVol=W.spatializeColossal(pOrigin,farPos,1.0,true)
+        local farDist=W.len(farOut)
+        local dirDot=(W.unit(farPos).X*W.unit(farOut).X)+(W.unit(farPos).Y*W.unit(farOut).Y)+(W.unit(farPos).Z*W.unit(farOut).Z)
+        check("m7 audio projects 200m colossal cues inside attenuation radius along exact 3D direction",
+            farDist>=3200 and farDist<=5200 and dirDot>0.9999 and farVol>0.30 and farVol<0.75,
+            string.format("dist=%.0f dot=%.5f vol=%.2f",farDist,dirDot,farVol))
+        local localOut,localVol=W.spatializeColossal(pOrigin,farPos,0.8,false)
+        check("m7 audio leaves local/close cues unprojected",
+            localOut.X==18000 and math.abs(localVol-0.8)<1e-6,localVol)
+        local aud=W.auditAudio()
+        check("m7 audio audit reports all heavy + core cues",aud.total>=35 and aud.loaded==aud.total,
+            string.format("%d/%d",aud.loaded,aud.total))
+
+        -- M8 Tests: Post-Collapse Living Wreckage, Interior Boiler Shortcuts & Flywheels,
+        -- Campaign-Isolated Records/Medals/Splits, and Compact HUD Formatting.
+        local Records=require("records")
+        local HUD=require("hud")
+
+        -- 1. Interior Boiler-Core Shortcuts & Interactive Flywheels
+        check("m8 boilers build 2 breachable hull grates (fore & aft)",
+            cm.boilers and #cm.boilers==2 and cm.boilers[1].grate~=nil and cm.boilers[2].grate~=nil)
+        local b1=cm.boilers[1]
+        check("m8 boiler grate is a registered target with 120 hp",
+            cm:isTarget(b1.grate) and b1.grateInfo and b1.grateInfo.hp==120,b1.grateInfo and b1.grateInfo.hp)
+        local breached=cm:hit(m5Player,b1.grate,45,"coil",nil,nil,0.85)
+        check("m8 charged coil gun breaches exterior hull grate in 1 hit & tracks shortcut stat",
+            breached and b1.breached and b1.grateInfo.hp==0 and (cm.stats.shortcutsBreached or 0)==1,
+            cm.stats and cm.stats.shortcutsBreached)
+        -- Stepping into breached interior steam duct launches player upward past flywheel.
+        local ductPos=cm:getDeckPoint(W.add(b1.shortcutVent,W.v(0,0,400)))
+        m5Player.CharacterMovement.Velocity=W.v(0,0,0)
+        cm:tick(m5Player,ductPos,0.05,false,nil)
+        check("m8 breached interior steam duct launches rider upward (>=1900 cm/s)",
+            m5Player.CharacterMovement.Velocity.Z>=1900,m5Player.CharacterMovement.Velocity.Z)
+        -- Interactive flywheel spoke slingshot on rising side.
+        b1.spokeAt=0
+        local spokeRad=math.rad((b1.side*cm.time*28)%360)
+        local fwLocal=W.v(b1.hub.X+math.cos(spokeRad)*750,b1.hub.Y,b1.hub.Z+math.sin(spokeRad)*750)
+        local fwPos=cm:getDeckPoint(fwLocal)
+        m5Player.CharacterMovement.Velocity=W.v(0,0,0)
+        cm:tick(m5Player,fwPos,0.05,false,nil)
+        check("m8 spinning flywheel spoke triggers kinematic boost & cooldown",
+            (b1.spokeAt or 0)>cm.time and W.len(m5Player.CharacterMovement.Velocity)>500,
+            W.len(m5Player.CharacterMovement.Velocity))
+
+        -- 2. Post-Collapse Living Wreckage & Campaign-Isolated Records/Medals/Splits
+        Records.resetMemory()
+        local tmpDir=(os.getenv("TEMP") or "/tmp").."/mgod-m8-rec-"..os.time().."/"
+        os.execute((package.config:sub(1,1)=="\\" and ('mkdir "'..tmpDir:gsub("/","\\")..'" 2>nul') or ('mkdir -p "'..tmpDir..'"')))
+        Records.init(tmpDir)
+        check("m8 records grading awards S/A/B/C accurately across modes",
+            Records.grade("Stack",35)=="S" and Records.grade("Stack",50)=="A"
+            and Records.grade("Stack",75)=="B" and Records.grade("Stack",95)=="C"
+            and Records.grade("Colossus",150,{damageTaken=20},"standard")=="S"
+            and Records.grade("Colossus",150,{damageTaken=90},"standard")=="A"
+            and Records.grade("Colossus",190,{damageTaken=40},"fortified")=="S")
+        Collapse.start(m5Player,cm)
+        cm:tick(m5Player,yardPos,0.1,false,nil)
+        Collapse.finishEscape(m5Player,cm,"viaduct")
+        check("m8 escape enters Living Wreckage mode & saves Colossus record with medal",
+            co.wreckage and cm.loco.wreckageActive and cm.lastRecord~=nil
+            and (cm.lastRecord.medal=="S" or cm.lastRecord.medal=="A" or cm.lastRecord.medal=="B" or cm.lastRecord.medal=="C"),
+            cm.lastRecord and cm.lastRecord.medal)
+        -- Tick 5.5s so Living Wreckage settles smoothly into walkable capsized pose.
+        for _=1,55 do cm:tick(m5Player,viaductPos,0.1,true,nil) end
+        check("m8 Living Wreckage settles to navigable capsized pose (roll ~22 deg, pitch ~-11 deg, stationary)",
+            co.wreckSettled and math.abs(cm.loco.hullRot.Roll-22)<1.5 and math.abs(cm.loco.hullRot.Pitch+11)<1.5,
+            string.format("settled=%s roll=%.1f pitch=%.1f",tostring(co.wreckSettled),cm.loco.hullRot.Roll,cm.loco.hullRot.Pitch))
+        -- Verify persistence & reload outside save.sav
+        Records.init(tmpDir)
+        local loadedRec=Records.get("Colossus","standard")
+        check("m8 records persist and reload cleanly from isolated MGOverdrive_records.lua",
+            loadedRec~=nil and loadedRec.clears==1 and loadedRec.bestMedal~=nil,
+            loadedRec and loadedRec.bestMedal)
+        os.remove(tmpDir.."MGOverdrive_records.lua")
+
+        -- 3. Compact Overdrive HUD formatting across modes & stages
+        local mockState={time=42.5,course=colStage}
+        local hudEsc,barEsc=HUD.format(mockState)
+        check("m8 HUD formats escaped Living Wreckage state & hides boss bar",
+            hudEsc:find("TITAN FELLED",1,true)~=nil and hudEsc:find("EXPLORE WRECKAGE",1,true)~=nil and barEsc==nil,hudEsc)
+        F.reset(p,colStage,false)
+        check("m8 reset restores breached boiler grates & clears Living Wreckage",
+            not b1.breached and b1.grateInfo.hp==120 and not co.wreckage and not cm.loco.wreckageActive)
+        local hudHunt,barHunt=HUD.format(mockState)
+        check("m8 HUD formats Colossus hunt state with variant, systems, legs & boss bar",
+            hudHunt:find("COLOSSUS [STD]",1,true)~=nil and hudHunt:find("SYS 0/4",1,true)~=nil
+            and barHunt~=nil and barHunt>0.99,hudHunt)
+        local hudStack,barStack=HUD.format({time=28.4,course={runTime=28.4,index=4,layout={checkpoints={1,2,3,4,5,6,7}}}})
+        check("m8 HUD formats The Stack with timer & checkpoint progress",
+            hudStack:find("THE STACK",1,true)~=nil and hudStack:find("CP 4/7",1,true)~=nil and barStack==nil,hudStack)
+        check("m8 total Colossus actors & moving roots stay strictly within budget (<=450 / <=28)",
+            cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
+            string.format("actors=%d movers=%d",cm.spawnedActors,cm.lastMovingRoots))
     end
 
     F.clear(colStage)

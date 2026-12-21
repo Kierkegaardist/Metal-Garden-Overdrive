@@ -11,6 +11,91 @@ local function clear(g)
     for _,piece in ipairs(g.parts) do W.destroy(piece.rope) end
     g.parts={}
 end
+function G.isWaterSurface(actor,component)
+    local function match(obj)
+        if not W.valid(obj) or not obj.GetFullName then return false end
+        local ok,name=pcall(obj.GetFullName,obj)
+        if not ok or type(name)~="string" then return false end
+        local low=name:lower()
+        return low:find("waterplane",1,true)~=nil
+            or low:find("water_plane",1,true)~=nil
+            or low:find("watersurface",1,true)~=nil
+            or low:find("water_surface",1,true)~=nil
+            or low:find("watervolume",1,true)~=nil
+    end
+    return match(actor) or match(component)
+end
+function G.isSwimming(p)
+    local m=p and p.CharacterMovement
+    local mode=m and m.MovementMode
+    return mode==4 or (p and p["Is Player Swimming?"]==true)
+end
+function G.exitWater(p,s,pos)
+    if s.swimRestore==nil then
+        s.swimRestore={
+            canSwim=p["Can Player Swim in Current Water Volume?"]==true,
+            overlap=p["Is Player Overlapping Water Surface"]==true,
+            waterTop=p["Z Location of Current Water Volume Top"],
+        }
+    end
+    if p["Can Player Swim in Current Water Volume?"]~=nil then
+        p["Can Player Swim in Current Water Volume?"]=false
+    end
+    if p["Is Player Swimming?"]~=nil then p["Is Player Swimming?"]=false end
+    if p["Is Player Overlapping Water Surface"]~=nil then p["Is Player Overlapping Water Surface"]=false end
+    if p["Stop Swimming"] then pcall(p["Stop Swimming"],p) end
+    if p["Player is no longer Overlapping Water Surface"] then pcall(p["Player is no longer Overlapping Water Surface"],p) end
+    if p["Enable Gravity"] then pcall(p["Enable Gravity"],p) end
+    p.CharacterMovement:SetMovementMode(3,0)
+    local now=s.time or 0
+    s.waterBreachUntil=math.max(s.waterBreachUntil or 0,now+0.45)
+    s.waterLift=true
+    if now>=(s.waterFxAt or 0) then
+        s.waterFxAt=now+0.55
+        W.fx(p,"skim",0.96,0.42,"water_breach_whoosh",0.4)
+        if pos then
+            W.fxAt(p,"waterSplash",pos,1.22,0.58,"water_breach_splash",0.45)
+            W.vfx(p,"steam",add(pos,v(0,0,-35)),0.85)
+        end
+        s.lag=add(s.lag or v(0,0,0),v(0,-1.8,2.2),0.65)
+    end
+end
+function G.restoreWater(p,s)
+    local r=s.swimRestore
+    if r then
+        if W.valid(p) then
+            if p["Can Player Swim in Current Water Volume?"]~=nil and r.canSwim then
+                p["Can Player Swim in Current Water Volume?"]=true
+            end
+            -- If the player stayed submerged after releasing, re-enable water overlap
+            -- so native swimming resumes smoothly.
+            local pos=p.K2_GetActorLocation and p:K2_GetActorLocation()
+            if r.overlap and r.waterTop and pos and pos.Z<r.waterTop then
+                if p["Player is Overlapping Water Surface"] then
+                    pcall(p["Player is Overlapping Water Surface"],p,r.canSwim,r.waterTop)
+                elseif p["Is Player Overlapping Water Surface"]~=nil then
+                    p["Is Player Overlapping Water Surface"]=true
+                end
+            end
+        end
+        s.swimRestore=nil
+    end
+    s.waterBreachUntil=nil
+end
+-- Ignore water-surface planes/volumes so casting from or dipping into water
+-- never latches onto the bay surface or falsely breaks line of sight.
+local function trace(p,a,b,ignore)
+    local pt,n,actor,comp=W.hit(p,a,b,ignore)
+    if not pt or not G.isWaterSurface(actor,comp) then return pt,n,actor,comp end
+    local ignored={p}
+    if ignore then ignored[#ignored+1]=ignore end
+    for _=1,3 do
+        if W.valid(actor) then ignored[#ignored+1]=actor end
+        pt,n,actor,comp=W.hit(p,a,b,nil,ignored)
+        if not pt or not G.isWaterSurface(actor,comp) then return pt,n,actor,comp end
+    end
+    return nil
+end
 function G.updateVault(p,s,force)
     if s.vault and (force or s.time>=s.vault.untilTime) then
         if W.valid(s.vault.actor) then p.CapsuleComponent:IgnoreActorWhenMoving(s.vault.actor,false) end
@@ -43,7 +128,7 @@ function G.release(p,s)
 end
 function G.cast(p,s,eye,aim)
     local reach=s.arena and s.arena.reach or M.cfg.PULL_RANGE
-    local anchor,_,actor,component=W.hit(p,eye,add(eye,aim,reach))
+    local anchor,_,actor,component=trace(p,eye,add(eye,aim,reach))
     local enemy=E.resolve(actor)
     -- The trace already excludes cosmetic lights, trim and cable. Only living
     -- encounter pawns can be tracked. A corpse must not become a fixed point.
@@ -146,7 +231,7 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
     if (not g.enemy and dist<((g.mount or g.pull) and 35 or 155)) or dist>(g.reach or M.cfg.PULL_RANGE)+180 then G.release(p,s) end
     if not g.release and catch>=0 and (g.enemy or s.time>=g.traceAt) then
         g.traceAt=s.time+0.075
-        local obstruction,_,blocker=W.hit(p,eye,g.anchor,g.enemy and g.enemy.actor)
+        local obstruction,_,blocker=trace(p,eye,g.anchor,g.enemy and g.enemy.actor)
         if obstruction and not (g.mount and blocker and g.mount(blocker)) and W.len(add(obstruction,g.anchor,-1))>(g.enemy and 2 or 65) then G.release(p,s) end
     end
     local axis=W.unit(delta)
@@ -259,7 +344,7 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
             s.vault={actor=actor,untilTime=s.time+0.34}
             local d=W.unit(v(aim.X,aim.Y,0))
             local exit=W.unit(add(d,wish,1.35))
-            p.CharacterMovement:SetMovementMode(3,0)
+            if G.isSwimming(p) then G.exitWater(p,s,pos) else p.CharacterMovement:SetMovementMode(3,0) end
             local speed=math.max(1050,math.min(1950,M.hlen(vel)))
             p.CharacterMovement.Velocity=v(exit.X*speed,exit.Y*speed,865)
             return
@@ -277,6 +362,7 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
             local up=math.sqrt(2*1225*(rise+630))
             local speed=math.min(1150,M.hlen(add(g.rim,pos,-1))*1020/up)
             G.release(p,s)
+            if G.isSwimming(p) then G.exitWater(p,s,pos) end
             p.CharacterMovement.Velocity=v(dir.X*speed,dir.Y*speed,up)
             return
         end
@@ -348,9 +434,16 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         local speed=W.len(nextV)
         if speed>3600 then nextV=M.scale(nextV,3600/speed) end
     end
-    if ground then
-        p.CharacterMovement:SetMovementMode(3,0)
-        nextV.Z=math.max(nextV.Z,165+(s.flow and s.flow.rise or 0))
+    local swimming=G.isSwimming(p)
+    if ground or swimming or s.waterLift then
+        if swimming then G.exitWater(p,s,pos) end
+        if swimming or s.waterLift then
+            s.waterLift=nil
+            nextV.Z=math.max(nextV.Z,delta.Z>-80 and 420 or 200)
+        else
+            p.CharacterMovement:SetMovementMode(3,0)
+            nextV.Z=math.max(nextV.Z,165+(s.flow and s.flow.rise or 0))
+        end
     end
     p.CharacterMovement.Velocity=nextV
 end

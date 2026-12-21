@@ -7,6 +7,7 @@ local G=require("grapple")
 local C=require("combat")
 local E=require("encounters")
 local B=require("feedback")
+local HUD=require("hud")
 C.setOwnerCheck(E.member)
 local keys={}
 -- Live test driver (tools/tests/overdrive_test.lua). Only test deploys copy it
@@ -32,7 +33,7 @@ local function input(pc)
         melee=down(pc,"ThumbMouseButton2") or down(pc,"Gamepad_RightShoulder"),
         dash=down(pc,"ThumbMouseButton") or down(pc,"LeftAlt"),
         jump=down(pc,"SpaceBar"),reset=down(pc,"F8"),
-        shift=down(pc,"LeftShift"),kneel=down(pc,"K")}
+        shift=down(pc,"LeftShift"),kneel=down(pc,"K"),hud=down(pc,"H")}
 end
 local function detach(p,s)
     if s.original then
@@ -46,6 +47,7 @@ local function detach(p,s)
     s.glide=nil
     s.spent=false
     s.flow=nil
+    G.restoreWater(p,s)
 end
 local function reward(p,s)
     s.spent=false
@@ -98,6 +100,7 @@ local function tune(p,s,enabled)
     print("[OD] movement",enabled,"\n")
 end
 local function leave(p,s)
+    HUD.reset(s)
     detach(p,s)
     C.reset()
     -- The session travels back to the menu, which tears down this world with
@@ -111,6 +114,7 @@ local function tick(p,s,dt)
     local m=p.CharacterMovement
     local mode=m.MovementMode
     local ground=mode==1 or mode==2
+    local swimming=G.isSwimming(p)
     local pos=W.copy(p:K2_GetActorLocation())
     s.time=s.time+dt
     W.audioTime=s.time
@@ -156,6 +160,8 @@ local function tick(p,s,dt)
     if T then T.keys(k,p,s,pc) end
     local prev=s.prev
     s.prev=k
+    if k.hud and not prev.hud then s.hudHidden=not s.hudHidden end
+    HUD.tick(p,s,dt,E.status())
     local blocked=not p["Is Input Enabled?"] or p["All Input but Looking Disabled?"] or pc:IsMoveInputIgnored()
     if s.course and F.tick(p,s.course,pos,ground,dt,s.grip and s.grip.latched,s) then detach(p,s) return end
     E.weapons(p,s,k.fire,blocked or p["Is Player on Ladder?"] or p["Is currently Mantling?"])
@@ -169,7 +175,7 @@ local function tick(p,s,dt)
         return
     end
     if blocked or p["Is Player on Ladder?"] or p["Is currently Mantling?"] or
-        (not ground and mode~=3) then detach(p,s) return end
+        (not ground and mode~=3 and not swimming) then detach(p,s) return end
     if s.course and k.reset and not prev.reset then
         detach(p,s)
         if k.shift or s.arena then s.course.index=1 C.reset() E.restart(p,F.origin,s.arena) end
@@ -189,6 +195,15 @@ local function tick(p,s,dt)
     local move=p:GetLastMovementInputVector()
     local wish=unit(v(move.X,move.Y,0))
     local vel=W.copy(m.Velocity)
+    -- Keep native water checks from re-locking Z while breaching out of water
+    -- on a grapple pull/skim or water-breach dash, and restore swimming once clear.
+    local breachHold=(t<(s.waterBreachUntil or 0) and vel.Z>80) or (s.grip and s.grip.latched and not s.grip.release)
+    if swimming and breachHold then
+        G.exitWater(p,s,pos)
+        mode,swimming=3,false
+    elseif s.swimRestore and not breachHold and t>=(s.waterBreachUntil or 0) then
+        G.restoreWater(p,s)
+    end
     s.flow=s.flow or {}
     local f=s.flow
     local lift=s.course and s.course.lift
@@ -221,9 +236,13 @@ local function tick(p,s,dt)
     local active=s.grip and not s.grip.release
     local free=not (active and k.hook) and not f.dash
     local before=f.airStart
-    local low,start
-    vel,low,start=Flow.low(f,t,k,prev,ground,vel,wish,forward,
-        k.shift or p["IsSprinting?"] or f.running,s.speeds["Walking Speed"]*1.16,free)
+    local low,start=false,false
+    if swimming then
+        s.glide,f.airStart=nil,nil
+    else
+        vel,low,start=Flow.low(f,t,k,prev,ground,vel,wish,forward,
+            k.shift or p["IsSprinting?"] or f.running,s.speeds["Walking Speed"]*1.16,free)
+    end
     f.running=ground and not low and (k.shift or p["IsSprinting?"])
     if f.airStart and not before then W.fx(p,"skim",1.24,0.42) end
     if p["IsCrouchSliding?"] then
@@ -268,7 +287,18 @@ local function tick(p,s,dt)
     end
     if ground then
         vel=Flow.carry(f,t,vel,wish,sliding)
+        -- Damp residual world-space turning-tangent kick when landing idle on a moving Colossus hull.
+        if f.landed and not boost and not s.glide and W.len(wish)<0.05
+                and s.course and s.course.machine and s.course.machine.stableFloor then
+            local _,_,base=W.hit(p,pos,add(pos,v(0,0,-180)))
+            if W.valid(base) and not s.course.machine:stableFloor(base) then
+                vel=v(vel.X*0.25,vel.Y*0.25,vel.Z)
+            end
+        end
         m.Velocity=vel
+        s.spent=false
+    elseif swimming then
+        -- Let native swimming drive movement until the player grapples or dashes out.
         s.spent=false
     elseif not active or not k.hook then
         if t<(f.rushUntil or 0) then vel=Flow.carry(f,t,vel,wish,false) end
@@ -312,7 +342,7 @@ local function tick(p,s,dt)
     if fired or (f.dash and not s.spent and t>=s.dashAt) or k.hook then f.plant,f.over,f.lipEnd=nil,nil,nil end
     if fired then
         interrupt(p,s)
-        m:SetMovementMode(3,0)
+        if swimming then G.exitWater(p,s,pos) else m:SetMovementMode(3,0) end
         local blast=M.recoil(vel,aim,ground and not sliding)
         if ground then blast.Z=math.max(blast.Z,115)+rise end
         m.Velocity=blast
@@ -329,10 +359,10 @@ local function tick(p,s,dt)
         s.spent=true
         s.dashAt=t+0.41
         local d=M.dash(v(vel.X,vel.Y,math.min(0,vel.Z)),W.len(wish)>0 and wish or forward)
-        d.Z=math.max(ground and 285 or 230,vel.Z)
+        d.Z=math.max(swimming and 460 or (ground and 285 or 230),vel.Z)
         f.thrust=t+0.115
         if f.jump and ground then d.Z=790 f.jump,f.leap=nil,nil end
-        m:SetMovementMode(3,0)
+        if swimming then G.exitWater(p,s,pos) else m:SetMovementMode(3,0) end
         d.Z=d.Z+rise
         m.Velocity=d
         B.dash(p,s,add(d,vel,-1),forward,right,ground)
@@ -347,7 +377,7 @@ local function tick(p,s,dt)
         f.plant,f.over,f.lipEnd=nil,nil,nil
     end
     local running=ground and not low and not f.jump and M.dot(wish,vel)>(k.shift and 580 or 700)
-    if (running or not ground) and not s.vault and not active and not k.hook then
+    if (running or (not ground and not swimming)) and not s.vault and not active and not k.hook then
         if f.plant then
             local push=Flow.climb(f,t,vel,wish,k.jump)
             if f.over then push=v(0,0,push.Z) end
@@ -388,7 +418,7 @@ local function tick(p,s,dt)
     end
     if f.jump then
         local n=f.wall and t<=f.wallUntil and f.wall
-        if not ground and n and t>=s.kickAt then
+        if not ground and not swimming and n and t>=s.kickAt then
             interrupt(p,s)
             f.jump,f.edge,f.wall,f.leap=nil,nil,nil,nil
             s.spent=false
@@ -403,7 +433,7 @@ local function tick(p,s,dt)
             f.jump,f.edge,f.leap=nil,nil,nil
             B.push(p,s,"leap",nil,M.dot(wish,right))
             vel.Z=math.max(vel.Z,height+rise)
-            m:SetMovementMode(3,0)
+            if swimming then G.exitWater(p,s,pos) else m:SetMovementMode(3,0) end
             m.Velocity=vel
             W.sound(p,1.1,true)
             return

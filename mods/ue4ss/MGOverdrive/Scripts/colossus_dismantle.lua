@@ -61,6 +61,7 @@ function D.build(m,p,fixed)
         systems={},
         byId={},
         order={},
+        splits={},
         broken=0,
         overdrive=1.0,
         crownExposed=false,
@@ -81,13 +82,13 @@ function D.build(m,p,fixed)
     end
 
     for _,spec in ipairs(SYSTEM_SPECS) do
-        local core=count(fixed(spec.off,spec.coreSize,"amber","sys_"..spec.id))
+        local core=count(fixed(spec.off,spec.coreSize,"oxide","sys_"..spec.id))
         local coreInfo=m.tracked[core:GetAddress()]
         coreInfo.hp=spec.hp
         coreInfo.maxHp=spec.hp
         coreInfo.kind="sys_core"
 
-        local cover=count(fixed(spec.coverOff,spec.coverSize,"hullDark","cover_"..spec.id))
+        local cover=count(fixed(spec.coverOff,spec.coverSize,"cementDark","cover_"..spec.id))
         local coverInfo=m.tracked[cover:GetAddress()]
         coverInfo.hp=spec.coverHp or 140
         coverInfo.maxHp=coverInfo.hp
@@ -125,7 +126,7 @@ function D.build(m,p,fixed)
     for _,s in ipairs({1,-1}) do
         local tag=s==1 and "_fore" or "_aft"
         local shOff=v(-400+s*340,-700,7450)
-        local sh=count(fixed(shOff,v(120,660,720),"hullDark","crown_shutter"..tag))
+        local sh=count(fixed(shOff,v(120,660,720),"cementDark","crown_shutter"..tag))
         dm.shutters[#dm.shutters+1]={id="shutter"..tag,off=shOff,actor=sh,open=false}
     end
     local coreOff=v(-400,-700,7450)
@@ -214,8 +215,9 @@ function D.exposeCrown(p,m)
     end
     local wp=m:getDeckPoint(dm.crownCore.off)
     W.vfx(p,"megaBoom",wp,2.4)
-    W.fxAt(p,"horn",wp,0.44,1.0,"crown_expose_horn")
-    W.fxAt(p,"ring",m:toWorld(m.loco.bellHinge),0.32,0.88,"crown_expose_bell")
+    W.fxAt(p,"foghorn2",wp,0.64,1.0,"crown_expose_horn")
+    W.fxAt(p,"heavyDoor",wp,0.68,0.92,"crown_expose_shutter")
+    W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.62,0.92,"crown_expose_bell")
     L.stagger(m.loco,2.6,-3.2,3.4)
     updateHullDamageState(m)
     print("[Colossus] CROWN CITADEL EXPOSED — shutters sheared open, surviving systems overclocked\n")
@@ -237,12 +239,14 @@ function D.destroySystem(p,m,sys,source)
     hide(sys.beacon,true)
     dm.broken=dm.broken+1
     dm.order[#dm.order+1]=sys.id
+    dm.splits=dm.splits or {}
+    dm.splits[sys.id]=m.time or 0
     local wp=m:getDeckPoint(sys.off)
     W.vfx(p,"mechBoom",wp,2.6)
     W.vfx(p,"wallBreak",wp,2.0)
     W.fxAt(p,"explosion",wp,0.68,0.95,"sys_boom_"..sys.id)
-    W.fxAt(p,"creak",wp,0.52,0.82,"sys_groan_"..sys.id)
-    W.fxAt(p,"ring",m:toWorld(m.loco.bellHinge),0.35,0.76,"sys_bell_"..sys.id)
+    W.fxAt(p,"stoneShake",wp,0.72,0.86,"sys_groan_"..sys.id)
+    W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.68,0.82,"sys_bell_"..sys.id)
     L.stagger(m.loco,2.0,(sys.spec.listPitch or 0)*1.6,(sys.spec.listRoll or 0)*1.6)
     updateHullDamageState(m)
     print(string.format("[Colossus] system destroyed (%d/4): %s (%s) via %s\n",
@@ -311,6 +315,8 @@ function D.hit(p,m,part,damage,weapon,point,charge)
         if core.hp<=0 then
             core.destroyed=true
             dm.crownDestroyed=true
+            dm.splits=dm.splits or {}
+            dm.splits.crown=m.time or 0
             part.revision=(part.revision or 0)+1
             hide(core.actor,true)
             enableCol(core.actor,false)
@@ -379,6 +385,7 @@ function D.reset(m)
     if not dm then return end
     local hpScale=(m.config and m.config.hpScale) or 1.0
     dm.order={}
+    dm.splits={}
     dm.broken=0
     dm.overdrive=(m.config and m.config.power) or 1.0
     dm.crownExposed=false

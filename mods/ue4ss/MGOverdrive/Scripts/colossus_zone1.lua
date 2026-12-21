@@ -52,7 +52,7 @@ function Z.build(m,p,keep,fixed,linked)
             return a,pos,rot
         end
         local bridge,bp,br=base("bridge",v(6000,760,90),"grate",false)
-        local lift,lp,lr=base("hoist",v(1160,1040,90),"yellow",true)
+        local lift,lp,lr=base("hoist",v(1160,1040,90),"deck",true)
         -- Transverse transfers clear the bell's sweep. Opposite each car a
         -- stepped outer landing leads back up to the leg galleries.
         route.cross=fixed(v(s*2190,0,-4050),v(1330,3510,90),"deck","cross"..suffix)
@@ -60,14 +60,17 @@ function Z.build(m,p,keep,fixed,linked)
         -- A switchback over the bridge end climbs the 6.5 m step to the
         -- boiler door. Keep the keel gap alongside the cross open for casts.
         fixed(v(-s*2520,s*1910,-3725),v(1460,640,86),"grate","incline"..suffix,{Pitch=-s*26.565})
-        fixed(v(-s*3400,s*1910,-3400),v(520,780,95),"yellow","turn"..suffix)
+        fixed(v(-s*3400,s*1910,-3400),v(520,780,95),"deck","turn"..suffix)
         fixed(v(-s*3290,s*3370,-2160),v(116,116,2480),"iron")
         fixed(v(-s*3290,s*2910,-3450),v(1080,1270,65),"stripes")
-        fixed(v(-s*3290,s*2278,-3400),v(590,22,18),"amber")
+        fixed(v(-s*3290,s*2278,-3400),v(220,18,16),"amber")
+        -- Diegetic underbelly ascent chevrons guiding players from suspended bridges onto both boiler switchbacks.
+        fixed(v(-s*1920,s*1910,-3940),v(260,24,18),"amber")
+        fixed(v(-s*2960,s*1910,-3560),v(24,220,18),"amber")
         -- Recessed chevrons and furnace strips mark the crossovers from below.
         for _,k in ipairs({-1,1}) do
             fixed(v(s*2190,k*915,-4110),v(870,205,105),"stripes")
-            fixed(v(s*2190+s*670,k*915,-4110),v(24,166,35),"amber")
+            fixed(v(s*2190+s*670,k*915,-4110),v(18,120,24),"amber")
         end
         -- Bottom-entry ore trough. The inboard lip meets the low stop.
         local ramp,rp,rr=fixed(v(s*5340,s*1900,-5810),v(2280,1080,94),"deck","chute"..suffix,{Pitch=-s*13})
@@ -82,15 +85,15 @@ function Z.build(m,p,keep,fixed,linked)
                 linked(bridge,bp,br,v(x,k*350,870),v(42,42,1740),"cable")
             end
         end
-        linked(ramp,rp,rr,v(s*1138,0,0),v(18,900,32),"amber")
-        linked(lift,lp,lr,v(0,s*522,0),v(820,16,24),"amber")
+        linked(ramp,rp,rr,v(s*1138,0,0),v(18,220,24),"amber")
+        linked(lift,lp,lr,v(0,s*522,0),v(220,16,20),"amber")
         -- Fore and aft service stirrups swing with the full 3D bell transform.
         local hinge=m:toWorld(m.loco.bellHinge)
         local stirrup,sp,sr=linked(m.bellActor,hinge,m.loco.bellRot,v(s*1080,0,-1960),
-            v(740,1060,90),"yellow","stirrup"..suffix)
+            v(740,1060,90),"grate","stirrup"..suffix)
         route.stirrup=stirrup
-        linked(stirrup,sp,sr,v(s*370,0,0),v(18,840,24),"amber")
-        local light=keep(W.lamp(p,L.localToWorld(v(s*2480,0,-3150),hp,hr),s==1,3200,92000))
+        linked(stirrup,sp,sr,v(s*370,0,0),v(18,240,20),"amber")
+        local light=keep(W.lamp(p,L.localToWorld(v(s*2480,0,-3150),hp,hr),s==1,3200,34000))
         light:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
     end
     zone.bridge,zone.hoist=zone.routes[1].bridge,zone.routes[1].hoist

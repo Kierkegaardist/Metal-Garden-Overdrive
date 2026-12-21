@@ -4,6 +4,7 @@
 -- debris chunks are strictly tracked and destroyed on reset/clear (zero actor leaks).
 local W=require("world")
 local L=require("colossus_loco")
+local Records=require("records")
 local v,add,len=W.v,W.add,W.len
 
 local Collapse={}
@@ -79,6 +80,12 @@ function Collapse.build(m,p,keep)
         active=false,
         escaped=false,
         failed=false,
+        wreckage=false,
+        wreckProgress=0,
+        wreckSettled=false,
+        wreckSmokeAt=0,
+        wreckSparkAt=0,
+        wreckSurfAt=0,
         duration=Collapse.DURATION,
         elapsed=0,
         left=Collapse.DURATION,
@@ -159,8 +166,11 @@ function Collapse.printReport(m)
     local co=m.collapse or {}
     local st=m.stats or {}
     local order=dm.order and #dm.order>0 and table.concat(dm.order,"->") or "none"
+    local rec=m.lastRecord
+    local medalStr=rec and string.format(" medal=%s pb=%.1fs%s",rec.medal,rec.bestTime or 0,rec.isNewBest and "(NEW)" or "") or ""
+    local splitStr=dm.splits and (" splits="..Records.formatSplits(dm.splits)) or ""
     local line=string.format(
-        "[Colossus] RUN REPORT config=%s stage=%s time=%.1fs systems=%d(%s) legs=%d pins=%d covers=%d pierce=%d garrisons=%d plates=%d kills=%d friendly=%d exit=%s left=%.1fs dmg=%d actors=%d movers=%d",
+        "[Colossus] RUN REPORT config=%s stage=%s time=%.1fs systems=%d(%s) legs=%d pins=%d covers=%d pierce=%d garrisons=%d plates=%d shortcuts=%d kills=%d friendly=%d exit=%s left=%.1fs dmg=%d actors=%d movers=%d%s%s",
         (m.config and m.config.name) or "standard",
         m.stage or "hunt",
         m.time or 0,
@@ -172,13 +182,16 @@ function Collapse.printReport(m)
         st.pierceHits or 0,
         st.garrisonsDestroyed or 0,
         st.platesCracked or 0,
+        st.shortcutsBreached or 0,
         st.defendersKilled or 0,
         st.friendlyKills or 0,
         co.exitTaken or "none",
         math.max(0,co.left or 0),
         math.floor(st.damageTaken or 0),
         m.spawnedActors or 0,
-        m.lastMovingRoots or 0)
+        m.lastMovingRoots or 0,
+        medalStr,
+        splitStr)
     print(line,"\n")
     return line
 end
@@ -188,13 +201,32 @@ function Collapse.finishEscape(p,m,exitName)
     if not co or co.escaped then return false end
     co.escaped=true
     co.active=false
+    co.wreckage=true
+    co.wreckProgress=math.max(0.25,m.loco.collapseProgress or 0.25)
+    co.wreckSettled=false
+    co.wreckSmokeAt=(m.time or 0)+0.6
+    co.wreckSparkAt=(m.time or 0)+1.1
+    co.wreckSurfAt=(m.time or 0)+2.0
     co.exitTaken=exitName or "coast"
     m.stage="escaped"
+    L.setWreckage(m.loco,true,co.wreckProgress)
+    setFurnaceLights(m,WARM_FURNACE,0.28)
     local hullPos=m:toWorld(m.loco.hullPos)
     W.fx(p,"reward",0.92,0.95,"col_escape_win")
     W.fxAt(p,"mechDeath",hullPos,0.62,0.92,"col_escape_boom")
     W.fxAt(p,"waterSplash",add(hullPos,v(0,0,-2400)),0.70,0.95,"col_escape_splash")
     W.vfx(p,"megaBoom",hullPos,3.8)
+    local dm=m.dismantle or {}
+    dm.splits=dm.splits or {}
+    dm.splits.escape=m.time or 0
+    local cfgName=(m.config and m.config.name) or "standard"
+    m.lastRecord=Records.record("Colossus",m.time or 0,{
+        variant=cfgName,
+        stats=m.stats,
+        order=dm.order and table.concat(dm.order,"->") or "",
+        splits=dm.splits,
+    })
+    print("[Colossus] LIVING WRECKAGE — fallen titan settling in Breakwater bay; explore the ruins or press F8 to reset\n")
     Collapse.printReport(m)
     return true
 end
@@ -278,7 +310,45 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         end
     end
 
-    if not co.active then return end
+    if not co.active then
+        -- Post-Collapse Living Wreckage: smoothly settle the capsized hull into the bay and
+        -- keep smoking ruins, crackling sparks, and coastal surf alive while the player explores.
+        if co.wreckage then
+            if co.wreckProgress<1 then
+                co.wreckProgress=math.min(1,co.wreckProgress+dt/4.5)
+                L.setWreckage(m.loco,true,co.wreckProgress)
+                if co.wreckProgress>=1 and not co.wreckSettled then
+                    co.wreckSettled=true
+                    local wp=m:toWorld(m.loco.hullPos)
+                    W.vfx(p,"dustWide",v(wp.X,wp.Y,waterZ+60),5.2)
+                    W.fxAt(p,"waterSplash",v(wp.X,wp.Y,waterZ+40),0.66,0.88,"col_wreck_settle_splash")
+                    W.fxAt(p,"creak3",wp,0.46,0.82,"col_wreck_settle_groan")
+                end
+            end
+            local tNow=m.time or 0
+            if tNow>=(co.wreckSmokeAt or 0) then
+                co.wreckSmokeAt=tNow+1.5
+                local slot=(math.floor(tNow)%3)
+                local off=(slot==0) and v(3200,-600,600) or ((slot==1) and v(-3200,800,700) or v(-400,-400,2600))
+                W.vfx(p,"smoke",m:getDeckPoint(off),3.2)
+            end
+            if tNow>=(co.wreckSparkAt or 0) then
+                co.wreckSparkAt=tNow+2.3
+                local slot=(math.floor(tNow)%2)
+                local off=(slot==0) and v(1600,1400,450) or v(-1800,-1200,520)
+                W.vfx(p,"sparks",m:getDeckPoint(off),1.5)
+            end
+            if tNow>=(co.wreckSurfAt or 0) then
+                co.wreckSurfAt=tNow+6.5
+                local hp=m:toWorld(m.loco.hullPos)
+                if not pos or len(add(pos,hp,-1))<28000 then
+                    W.fxAt(p,"creak2",hp,0.52,0.45,"col_wreck_creak")
+                    W.fxAt(p,"waterSplash",v(hp.X,hp.Y,waterZ+30),0.95,0.42,"col_wreck_surf")
+                end
+            end
+        end
+        return
+    end
 
     co.elapsed=co.elapsed+dt
     co.left=math.max(0,co.duration-co.elapsed)
@@ -295,6 +365,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         co.groanAt=co.elapsed+3.4
         local creakKey=(math.floor(co.elapsed)%3==0) and "creak2" or ((math.floor(co.elapsed)%3==1) and "creak3" or "creak")
         W.fxAt(p,creakKey,hullPos,0.52-0.12*u,0.86,"col_col_groan")
+        if u>0.35 then W.fxAt(p,"metalScreech",hullPos,0.72-0.14*u,0.68,"col_col_screech") end
     end
     if co.elapsed>=co.boomAt then
         co.boomAt=co.elapsed+math.max(1.4,3.2-1.5*u)
@@ -318,6 +389,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         end
         W.fxAt(p,"debris",m:getDeckPoint(v(-400,-700,7600)),0.68,0.95,"col_beat1")
         W.fxAt(p,"foghorn",hullPos,0.56,0.95,"col_beat1_horn")
+        W.fxAt(p,"thunder",hullPos,0.76,0.86,"col_beat1_thunder")
         print(string.format("[Colossus] collapse beat 1: Crown spire shearing off (%.0fs left)\n",co.left))
     elseif co.beat<2 and co.elapsed>=t2 then
         co.beat=2
@@ -330,6 +402,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
             end
         end
         W.fxAt(p,"impactLarge",m:getDeckPoint(v(0,-1750,6800)),0.55,0.95,"col_beat2")
+        W.fxAt(p,"metalScreech",m:getDeckPoint(v(0,-1750,6800)),0.78,0.82,"col_beat2_screech")
         print(string.format("[Colossus] collapse beat 2: Zone 4 flying bridges snapped (%.0fs left)\n",co.left))
     elseif co.beat<3 and co.elapsed>=t3 then
         co.beat=3
@@ -345,6 +418,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
             end
         end
         W.fxAt(p,"roar",hullPos,0.62,0.95,"col_beat3_roar")
+        W.fxAt(p,"stoneShake",hullPos,0.66,0.92,"col_beat3_stone")
         W.fxAt(p,"creak3",hullPos,0.48,0.92,"col_beat3_creak")
         print(string.format("[Colossus] collapse beat 3: Upper bell towers buckling & legs giving way (%.0fs left)\n",co.left))
     elseif co.beat<4 and co.elapsed>=t4 then
@@ -358,13 +432,15 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
             end
         end
         W.fxAt(p,"waterSplash",add(hullPos,v(0,0,-2200)),0.64,0.95,"col_beat4_splash")
+        W.fxAt(p,"distantImpact",hullPos,0.62,0.88,"col_beat4_impact")
         print(string.format("[Colossus] collapse beat 4: Undercarriage suspension bridges snapped (%.0fs left)\n",co.left))
     elseif co.beat<5 and co.elapsed>=t5 then
         co.beat=5
         W.vfx(p,"megaBoom",m:getDeckPoint(v(3200,0,800)),3.2)
         W.vfx(p,"megaBoom",m:getDeckPoint(v(-3200,0,800)),3.2)
-        W.fxAt(p,"foghorn",hullPos,0.44,1.0,"col_beat5_horn")
-        W.fxAt(p,"ring",m:toWorld(m.loco.bellHinge),0.28,0.92,"col_beat5_bell")
+        W.fxAt(p,"foghorn2",hullPos,0.44,1.0,"col_beat5_horn")
+        W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.56,0.95,"col_beat5_bell")
+        W.fxAt(p,"thunder",hullPos,0.62,0.95,"col_beat5_thunder")
         print(string.format("[Colossus] collapse beat 5: Boiler chain detonation — hull capsizing into bay! (%.0fs left)\n",co.left))
     end
 
@@ -397,6 +473,12 @@ function Collapse.reset(m)
     co.active=false
     co.escaped=false
     co.failed=false
+    co.wreckage=false
+    co.wreckProgress=0
+    co.wreckSettled=false
+    co.wreckSmokeAt=0
+    co.wreckSparkAt=0
+    co.wreckSurfAt=0
     co.duration=(m.config and m.config.collapseTime) or Collapse.DURATION
     co.elapsed=0
     co.left=co.duration
@@ -405,7 +487,9 @@ function Collapse.reset(m)
     co.boomAt=0
     co.groanAt=0
     co.exitTaken=nil
+    m.lastRecord=nil
     L.setCollapse(m.loco,false,0)
+    L.setWreckage(m.loco,false,0)
 end
 
 function Collapse.clear(m)

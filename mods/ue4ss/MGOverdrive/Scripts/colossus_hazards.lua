@@ -150,7 +150,7 @@ function H.build(m,p,keep,fixed)
         cargos={},
         plates={},
         flaks={},
-        smokestacks={v(-400,-1050,6250),v(-400,1050,6250)},
+        smokestacks={v(-872,-1302,8150),v(-872,1302,7600)},
         ribs={v(4000,-3200,-900),v(4000,3200,-900),v(0,-3200,-900),v(0,3200,-900)},
         smokeAt=0,
         emberAt=0,
@@ -172,7 +172,7 @@ function H.build(m,p,keep,fixed)
         -- 1. Giant Sweeping Crane / Dredge Arm mounted on Zone 3 crane gantry (offset clear of walkway).
         local pivotOff=at(3850,1700,2250)
         local pivotWp=L.localToWorld(pivotOff,hp,hr)
-        local boom=countActor(keep(W.box(p,pivotWp,v(1550,180,180),"yellow",true,false,hr)))
+        local boom=countActor(keep(W.box(p,pivotWp,v(1550,180,180),"oxide",true,false,hr)))
         m:registerActor(boom,"crane_arm"..tag,false)
         local beaconOff=at(3850,1700,2560)
         local beacon=countActor(fixed(beaconOff,v(140,140,140),"beacon"))
@@ -196,7 +196,7 @@ function H.build(m,p,keep,fixed)
 
         -- Hull armor plate seated on the crane yard deck directly beneath the suspended cargo pod.
         local plateOff=at(3800,1400,358)
-        local plateActor=countActor(fixed(plateOff,v(760,760,36),"hullDark","hull_plate"..tag))
+        local plateActor=countActor(fixed(plateOff,v(760,760,36),"cementDark","hull_plate"..tag))
         local plateInfo=m.tracked[plateActor:GetAddress()]
         plateInfo.hp=180
         plateInfo.maxHp=180
@@ -237,7 +237,7 @@ function H.build(m,p,keep,fixed)
         if W.valid(spot) and spot.SpotLightComponent and spot.SpotLightComponent.SetVolumetricScatteringIntensity then
             pcall(spot.SpotLightComponent.SetVolumetricScatteringIntensity,spot.SpotLightComponent,4.2)
         end
-        local hood=countActor(fixed(hubOff,v(260,260,220),"hullDark"))
+        local hood=countActor(fixed(hubOff,v(260,260,220),"iron"))
         hz.searchlights[#hz.searchlights+1]={
             id="search"..tag,side=s,hubOff=hubOff,light=spot,hood=hood,
             beam={},target=L.localToWorld(at(3800,400,400),hp,hr),
@@ -478,7 +478,7 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
             W.destroy(f.beam and f.beam.rope)
             W.vfx(p,"mechBoom",f.target,1.8)
             W.vfx(p,"sparks",f.target,1.5)
-            W.fxAt(p,"distantCannon",f.target,0.85,0.88,"flak_boom")
+            W.fxAt(p,"distantCannon",f.target,0.85,0.88,"flak_cannon")
             W.fxAt(p,"explosion",f.target,0.86,0.78,"flak_boom")
             H.strikeDefenders(p,m,f.target,680,460,180,1050,"flak")
             if pos then
@@ -518,8 +518,9 @@ local function tickPurges(m,p,pos,q,dt)
                 if pg.age>=7.5 then
                     pg.phase="telegraph"
                     pg.age=0
-                    W.fxAt(p,"hiss",wp,0.68,0.68,"purge_warn_"..pg.id)
-                    W.fxAt(p,"horn",wp,1.15,0.45,"purge_horn_"..pg.id)
+                    W.fxAt(p,"hiss",wp,0.68,0.72,"purge_warn_"..pg.id)
+                    W.fxAt(p,"steamValve",wp,0.82,0.64,"purge_valve_"..pg.id)
+                    W.fxAt(p,"horn",wp,1.15,0.48,"purge_horn_"..pg.id)
                 end
             elseif pg.phase=="telegraph" then
                 hide(pg.glow,pg.age%0.28>0.16)
@@ -530,7 +531,8 @@ local function tickPurges(m,p,pos,q,dt)
                 if pg.age>=2.0 then
                     pg.phase="purge"
                     pg.age=0
-                    W.fxAt(p,"blast",wp,0.72,0.76,"purge_go_"..pg.id)
+                    W.fxAt(p,"blast",wp,0.72,0.78,"purge_go_"..pg.id)
+                    W.fxAt(p,"hiss",wp,0.58,0.80,"purge_hiss_"..pg.id)
                 end
             elseif pg.phase=="purge" then
                 hide(pg.glow,false)
@@ -604,9 +606,9 @@ local function tickAtmosphere(m,p,dt)
     local hz=m.hazards
     -- Rising smoke columns from the twin Crown Cathedral smokestacks.
     if m.time>=(hz.smokeAt or 0) then
-        hz.smokeAt=m.time+1.65
+        hz.smokeAt=m.time+1.15
         for _,off in ipairs(hz.smokestacks) do
-            W.vfx(p,"smoke",m:getDeckPoint(off),2.4)
+            W.vfx(p,"smoke",m:getDeckPoint(off),5.6)
         end
     end
     -- Subtle furnace ember sparks drifting from the louvered hull ribs.

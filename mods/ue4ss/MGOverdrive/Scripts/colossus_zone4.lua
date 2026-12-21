@@ -19,7 +19,7 @@ Z.PAD_Y=1750       -- pads alternate between y=-1750 and y=+1750
 Z.RUN=2800         -- horizontal run of each flight (y -1400..+1400)
 Z.LANES={inner=3450,outer=4350,width=800}
 Z.SUMMIT={x=-400,y=-700,sx=2400,sy=2800}
-Z.BUDGET=70
+Z.BUDGET=74
 
 local T=90         -- walk slab thickness
 
@@ -61,7 +61,7 @@ function Z.build(m,p,keep,fixed)
         route.pads={}
         for i,top in ipairs(Z.PADS) do
             local y=(i%2==1) and -Z.PAD_Y or Z.PAD_Y
-            local mat=i==#Z.PADS and "yellow" or "deck"
+            local mat=i==#Z.PADS and "cementMoss" or "deck"
             route.pads[i]=slab(put,xc,y,top,padW,700,mat,"z4_pad"..i..suffix)
         end
         route.flights={}
@@ -84,46 +84,34 @@ function Z.build(m,p,keep,fixed)
         for _,k in ipairs({-1,1}) do
             put(v(rx,by+k*280,sTop+55),v(rlen,40,110),"iron","z4_rail"..suffix..k)
         end
-        -- Tower frame: four iron piers from the roof to 86 m, amber finials on
-        -- the outboard pair, a lancet gable and a diamond rose on the outer face.
-        for _,px in ipairs({s*3000,s*4800}) do
-            for _,py in ipairs({-2160,2160}) do
-                put(v(px,py,4300),v(180,180,8600),"iron")
-                -- Stepped steel casings leave the centre open to the reactor.
-                put(v(px,py+(py<0 and -165 or 165),4550),v(365,420,4100),"hullLight")
-                if math.abs(px)>4000 then
-                    put(v(px,py,8720),v(200,200,200),"amber",nil,{Pitch=45,Yaw=0,Roll=45})
-                end
-            end
+        -- Sculpted brutalist Metal-Garden Citadel Bell Tower superstructure (1 hero BP per side,
+        -- replacing 15 raw cube-frame pillars/lintels; switchback interior remains 100% clear).
+        if m.spawnPart then
+            local hp,hr=m:getHullFrame()
+            local tOff=v(s*3900,0,0)
+            local tRot=s==-1 and {Pitch=0,Yaw=180,Roll=0} or nil
+            local tWp=L.localToWorld(tOff,hp,hr)
+            local tWr=tRot and L.composeRot(hr,tRot) or hr
+            local tower=m.spawnPart("tower",tWp,tWr,v(2200,4800,8200),"cement",false)
+            m:attachToHull(tower,tOff,tRot)
+            zone.count=zone.count+1
         end
-        local gable=math.deg(math.atan(1200,2160))
-        local glen=math.sqrt(2160^2+1200^2)
-        for _,k in ipairs({-1,1}) do
-            put(v(s*4800,k*1080,8600),v(glen,90,90),"iron",nil,{Yaw=90,Pitch=-k*gable,Roll=0})
-        end
-        put(v(s*4900,0,4240),v(240,1660,5040),"hullLight")
-        put(v(s*5030,0,4800),v(30,610,610),"amber",nil,{Pitch=0,Yaw=0,Roll=45})
-        lamp(v(xc,0,Z.PADS[3]+600),3800,9000)
+        lamp(v(xc,0,Z.PADS[3]+600),4200,11500)
     end
 
-    -- Summit belfry deck over the Crown, framed by four pinnacles, an engine
-    -- spire and a crossed amber halo that reads from across the bay.
-    zone.summit=slab(put,S.x,S.y,sTop,S.sx,S.sy,"yellow","summit")
-    put(v(S.x,S.y,sTop-T-30),v(S.sx+40,S.sy+40,60),"stripes")
-    local hx,hy=S.sx/2-100,S.sy/2-100
-    for _,dx in ipairs({-1,1}) do
-        for _,dy in ipairs({-1,1}) do
-            put(v(S.x+dx*hx,S.y+dy*hy,sTop+1100),v(160,160,2200),"iron","z4_pinnacle")
-        end
+    -- Summit brutalist concrete belfry deck over the Crown, crowned by the sculpted
+    -- gothic-industrial SummitBelfry hero mesh (coffered skirt, 4 flying-buttress piers,
+    -- octagonal cast-iron lantern ring, and soaring mausoleum spire).
+    zone.summit=slab(put,S.x,S.y,sTop,S.sx,S.sy,"cement","summit")
+    if m.spawnPart then
+        local hp,hr=m:getHullFrame()
+        local bOff=v(S.x,S.y,sTop)
+        local bWp=L.localToWorld(bOff,hp,hr)
+        zone.spire=m.spawnPart("belfry",bWp,hr,v(2500,2900,4200),"cement",false)
+        m:attachToHull(zone.spire,bOff,nil)
+        zone.count=zone.count+1
     end
-    zone.spire=put(v(S.x,S.y,sTop+1200),v(400,400,2400),"iron","z4_spire",{Pitch=0,Yaw=45,Roll=0})
-    put(v(S.x,S.y,sTop+800),v(700,700,120),"amber",nil,{Pitch=0,Yaw=45,Roll=0})
-    local diag=math.sqrt((2*hx)^2+(2*hy)^2)
-    local ang=math.deg(math.atan(2*hy,2*hx))
-    for _,k in ipairs({-1,1}) do
-        put(v(S.x,S.y,sTop+2200),v(diag,30,30),"amber",nil,{Pitch=0,Yaw=k*ang,Roll=0})
-    end
-    lamp(v(S.x,S.y,sTop+1400),5000,12000)
+    lamp(v(S.x,S.y,sTop+1350),5600,14000)
 
     assert(zone.count<=Z.BUDGET,"Zone 4 over actor budget: "..zone.count)
     m.zone4=zone

@@ -28,16 +28,22 @@ local BP_NAMES={
     crown="BP_Colossus_CathedralCrown",
     bell="BP_Colossus_BellPendulum",
     chain="BP_Colossus_ChainPipe",
+    tower="BP_Colossus_CitadelTower",
+    belfry="BP_Colossus_SummitBelfry",
+    flywheel="BP_Colossus_Flywheel",
+    gantry="BP_Colossus_BoilerGantry",
 }
 local SLOT_MATERIALS={
     Concrete="MI_Cement_06",
+    CementDark="MI_Cement_08",
+    CementMoss="MI_Cement+Moss_01",
     DarkIron="MI_Metal_18",
     RustedIron="MI_MetalRusted_01",
     DeckSteel="MI_Metal_Floor_01",
     OxideTrim="MI_Metal_Yellow_01",
     FurnaceEmber="MI_Emissive_Orange",
 }
-local WARM_FURNACE={R=1.0,G=0.45,B=0.12,A=1}
+local WARM_FURNACE={R=1.0,G=0.38,B=0.08,A=1}
 local COOL_SLIT={R=0.42,G=0.70,B=0.92,A=1}
 
 local C={
@@ -82,7 +88,7 @@ function C.preload(s)
         local path=FOLDER..bpName.."."..bpName.."_C"
         local cls=lookupAsset(path,true)
         loadedClasses[key]=cls
-        if cls then ready=ready+1 else missing=missing+1 print("[Colossus] missing ",path,"\n") end
+        if cls then W.pin(cls) ready=ready+1 else missing=missing+1 print("[Colossus] missing ",path,"\n") end
     end
     for slot,mi in pairs(SLOT_MATERIALS) do
         local path="/Game/CustomContent/Assets/MaterialInstances/"..mi.."."..mi
@@ -90,8 +96,10 @@ function C.preload(s)
         if not W.valid(obj) and LoadAsset then
             pcall(function() obj=LoadAsset(path) end)
         end
+        if W.valid(obj) then W.pin(obj) end
         loadedMaterials[slot]=W.valid(obj) and obj or nil
     end
+    W.flushPins()
     s.colossusAssets={ready=ready,missing=missing}
     print(string.format("[Colossus] preloaded %d/%d Blueprints (missing=%d)\n",ready,ready+missing,missing))
 end
@@ -284,6 +292,8 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge)
         W.fxAt(p,"ring",wp,1.1,0.55,"plate_hit")
         if part.hp==0 then Hazards.crackPlate(p,self,part.obj,weapon,wp) end
         return weapon=="coil" and (charge or 0)>=0.45
+    elseif part.kind=="boiler_grate" then
+        return Boilers.hitGrate(p,self,part,damage,weapon,point,charge)
     elseif part.kind=="sys_pin" or part.kind=="sys_cover" or part.kind=="sys_core" or part.kind=="crown_core" then
         return Dismantle.hit(p,self,part,damage,weapon,point,charge)
     end
@@ -308,7 +318,9 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge)
             end
             if self.stats then self.stats.legsCrippled=(self.stats.legsCrippled or 0)+1 end
             W.fxAt(p,"horn",wp,0.56,0.9,"cripple")
-            W.fxAt(p,"ring",worldAt(self.loco.bellHinge),0.36,0.78,"col_bell_kneel")
+            W.fxAt(p,"bell",worldAt(self.loco.bellHinge),0.70,0.88,"col_bell_kneel")
+            W.fxAt(p,"stoneShake",worldAt(self.loco.hullPos),0.72,0.86,"col_kneel_stone")
+            W.fxAt(p,"machineFar",worldAt(self.loco.hullPos),0.76,0.78,"col_kneel_mech")
         end
     end
     return weapon=="coil" and (charge or 0)>=0.45
@@ -383,6 +395,7 @@ function Colossus:reset(cycleConfig)
             info.actor:SetActorEnableCollision(true)
         end
     end
+    Boilers.reset(self)
     Hazards.reset(self)
     Crew.resetGarrisons(self)
     Dismantle.reset(self)
@@ -394,6 +407,10 @@ function Colossus:reset(cycleConfig)
     self.prevHullZ=self.loco.hullPos.Z
     self.hullVelZ=0
     self.footfalls=0
+    self.bellTollAt=0
+    self.ambientCreakAt=6.0
+    self.lastKneelTarget=self.loco.kneelTarget or 0
+    if W.resetAudio then W.resetAudio() end
     self:applyTransforms(true)
 end
 
@@ -438,17 +455,37 @@ function Colossus:tick(p,pos,dt,ground,runState)
     end
     local prevZ=self.loco.hullPos.Z
     local prevBell=self.loco.bellAngle or 0
+    local curKneelTarget=self.loco.kneelTarget or 0
+    if self.lastKneelTarget~=nil and curKneelTarget~=self.lastKneelTarget then
+        local hp=worldAt(self.loco.hullPos)
+        W.fxAt(p,"stoneShake",hp,curKneelTarget>0.5 and 0.70 or 0.84,0.84,"col_kneel_shift")
+        W.fxAt(p,"machineFar",hp,curKneelTarget>0.5 and 0.74 or 0.88,0.76,"col_kneel_drive")
+    end
+    self.lastKneelTarget=curKneelTarget
     Loco.step(self.loco,dt,function(rx,ry) return self:sampleSeabed(rx,ry,p) end)
     local curBell=self.loco.bellAngle or 0
     if prevBell*curBell<0 and math.abs(curBell-prevBell)>0.0005 and self.time>=(self.bellTollAt or 0) then
         self.bellTollAt=self.time+6.0
-        W.fxAt(p,"ring",worldAt(self.loco.bellHinge),0.34,0.68,"col_bell_toll")
+        local bp=worldAt(self.loco.bellHinge)
+        W.fxAt(p,"bell",bp,0.72,0.82,"col_bell_toll")
+        W.fxAt(p,"ring",bp,0.34,0.42,"col_bell_overtone")
+    end
+    -- Subtle directional groaning hull steel across alternating superstructure quadrants.
+    if self.time>=(self.ambientCreakAt or 6.0) then
+        self.ambientCreakAt=self.time+8.5
+        local qIdx=(math.floor(self.time/8.5)%3)
+        local off=(qIdx==0) and v(3600,0,1600) or ((qIdx==1) and v(-3600,0,1800) or v(0,0,5400))
+        local cp=self:getDeckPoint(off)
+        if not pos or W.len(add(pos,cp,-1))<24000 then
+            local ck=(qIdx==0) and "creak" or ((qIdx==1) and "creak2" or "creak3")
+            W.fxAt(p,ck,cp,0.56+qIdx*0.04,0.56,"col_hull_groan")
+        end
     end
     self.hullVelZ=dt>1e-4 and (self.loco.hullPos.Z-prevZ)/dt or 0
     self.prevHullZ=self.loco.hullPos.Z
     self:applyTransforms(false)
 
-    Boilers.tick(self,p,pos,dt)
+    Boilers.tick(self,p,pos,dt,runState)
     Hazards.tick(self,p,pos,dt,runState)
     Dismantle.tick(self,p,dt)
     Collapse.tick(p,self,pos,ground,dt,runState)
@@ -464,10 +501,12 @@ function Colossus:tick(p,pos,dt,ground,runState)
             W.fxAt(p,"mechStep",wp,0.68,0.95,"col_step_"..ev.leg)
             W.fxAt(p,"waterSplash",wp,0.75,0.82,"col_splash_"..ev.leg)
             W.fxAt(p,"impactLarge",wp,0.52,0.85,"col_impact_"..ev.leg)
+            W.fxAt(p,"thunder",wp,0.82,0.72,"col_thunder_"..ev.leg)
             local creakKey=(self.footfalls%3==0) and "creak2" or ((self.footfalls%3==1) and "creak3" or "creak")
             W.fxAt(p,creakKey,add(wp,v(0,0,3500)),0.58,0.68,"col_creak_"..ev.leg)
             if self.footfalls%4==0 then
-                W.fxAt(p,"foghorn",worldAt(self.loco.hullPos),0.74,0.88,"col_horn")
+                local hornKey=(self.footfalls%8==0) and "foghorn2" or "foghorn"
+                W.fxAt(p,hornKey,worldAt(self.loco.hullPos),0.74,0.90,"col_horn")
             end
             if runState and pos then
                 local dist=W.len(add(pos,wp,-1))
@@ -511,7 +550,8 @@ function C.build(p,f)
     end
 
     local boundSlots=0
-    local function spawnPart(key,pos,rot,proxySize,proxyMat)
+    local function spawnPart(key,pos,rot,proxySize,proxyMat,solid)
+        local isSolid=solid~=false
         local cls=loadedClasses[key]
         if cls and p.GetWorld then
             local ok,a=pcall(function() return p:GetWorld():SpawnActor(cls,pos,rot or {}) end)
@@ -519,8 +559,13 @@ function C.build(p,f)
                 local c=a.StaticMeshComponent
                 if W.valid(c) then
                     if c.SetMobility then c:SetMobility(2) end
-                    if c.SetCollisionProfileName then c:SetCollisionProfileName(FName("BlockAllDynamic"),true) end
-                    if c.SetCollisionEnabled then c:SetCollisionEnabled(3) end
+                    if isSolid then
+                        if c.SetCollisionProfileName then c:SetCollisionProfileName(FName("BlockAllDynamic"),true) end
+                        if c.SetCollisionEnabled then c:SetCollisionEnabled(3) end
+                    else
+                        if c.SetCollisionEnabled then c:SetCollisionEnabled(0) end
+                        if a.SetActorEnableCollision then a:SetActorEnableCollision(false) end
+                    end
                     if c.SetGenerateOverlapEvents then c:SetGenerateOverlapEvents(false) end
                 end
                 boundSlots=boundSlots+applySlotMaterials(a)
@@ -528,8 +573,9 @@ function C.build(p,f)
             end
         end
         self.proxyCount=self.proxyCount+1
-        return keep(W.box(p,pos,proxySize or v(1000,1000,1000),proxyMat or "concrete",true,false,rot))
+        return keep(W.box(p,pos,proxySize or v(1000,1000,1000),proxyMat or "concrete",isSolid,false,rot))
     end
+    self.spawnPart=spawnPart
 
     local hp,hr=self:getHullFrame()
 
@@ -566,14 +612,15 @@ function C.build(p,f)
         end
     end
 
-    -- 3. 6 Restrained Warm Furnace Interior Lights (zero whiteout!)
+    -- 3. 7 Warm Furnace Interior & Underbelly Lights (rich forge bounce, zero whiteout!)
     local lampSpecs={
-        {off=v( 4000,-2400,-900),col=WARM_FURNACE,rad=5200,int=12000},
-        {off=v( 4000, 2400,-900),col=WARM_FURNACE,rad=5200,int=12000},
-        {off=v(    0,-2400,-900),col=WARM_FURNACE,rad=5200,int=13000},
-        {off=v(    0, 2400,-900),col=WARM_FURNACE,rad=5200,int=13000},
-        {off=v(-400,     0,2400),col=WARM_FURNACE,rad=6400,int=12000},
-        {off=v( 4400,    0, 650),col=COOL_SLIT,   rad=4800,int=10000},
+        {off=v( 4000,-2400,-900),col=WARM_FURNACE,rad=6200,int=18500},
+        {off=v( 4000, 2400,-900),col=WARM_FURNACE,rad=6200,int=18500},
+        {off=v(    0,-2400,-900),col=WARM_FURNACE,rad=6200,int=19500},
+        {off=v(    0, 2400,-900),col=WARM_FURNACE,rad=6200,int=19500},
+        {off=v(-400,     0,2400),col=WARM_FURNACE,rad=7400,int=19500},
+        {off=v(    0,    0,-2400),col=WARM_FURNACE,rad=5800,int=16500},
+        {off=v( 4400,    0, 650),col=COOL_SLIT,   rad=4800,int=10500},
     }
     self.furnaceLights={}
     for _,ls in ipairs(lampSpecs) do
@@ -607,13 +654,13 @@ function C.build(p,f)
         local function cap(name,parent,origin,offset)
             local pos=Loco.localToWorld(offset,origin,kr)
             local rot={Pitch=0,Yaw=kr.Yaw,Roll=90}
-            local a=keep(W.box(p,pos,v(520,520,240),"yellow",true,true,rot))
+            local a=keep(W.box(p,pos,v(520,520,240),"rust1",true,true,rot))
             a:K2_AttachToActor(parent,FName("None"),1,1,1,false)
             self:registerActor(a,name.."_"..leg.id,false)
             local info=self.tracked[a:GetAddress()]
             info.index=i
             info.hp=100
-            -- Broken, offset mineral jaws around a thin furnace seam. Decorative
+            -- Broken, offset mineral jaws around a narrow furnace-crack seam. Decorative
             -- only, so the whole face resolves to a single weapon trace owner.
             info.shell={}
             local function shard(x,z,w,h,angle,mat)
@@ -622,9 +669,9 @@ function C.build(p,f)
                 piece:K2_AttachToActor(a,FName("None"),1,1,1,false)
                 info.shell[#info.shell+1]=piece
             end
-            shard(-18,137,383,165,11,"concrete")
-            shard(24,-128,365,182,-8,"concrete")
-            shard(0,0,320,36,4,"amber")
+            shard(-18,137,383,165,11,"cementMoss")
+            shard(24,-128,365,182,-8,"cementDark")
+            shard(0,0,210,20,4,"amber")
             parts[name]=info
         end
         cap("ankle",parts.foot,worldAt(leg.anklePos),v(0,side*1160,-280))

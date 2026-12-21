@@ -70,10 +70,11 @@ local function world(o,a) return W.add(o,v(a[1],a[2],a[3])) end
 local function find(path)
     local name=path.."."..path:match("[^/]+$").."_C"
     local c=StaticFindObject(name)
-    if W.valid(c) then return c end
+    if W.valid(c) then W.pin(c) return c end
     pcall(LoadAsset,name)
     c=StaticFindObject(name)
-    return W.valid(c) and c or nil
+    if W.valid(c) then W.pin(c) W.flushPins() return c end
+    return nil
 end
 local function call(obj,fn,...)
     local f=obj[fn]

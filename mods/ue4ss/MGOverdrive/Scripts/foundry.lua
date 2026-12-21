@@ -1,5 +1,6 @@
 local W=require("world")
 local stack=require("course")
+local Records=require("records")
 local v=W.v
 local F={}
 local liftBackend=nil -- opt-in Stack workshop: "native", "mesh" or "blueprint"
@@ -42,6 +43,7 @@ end
 function F.reset(p,f,cycle)
     if f.machine then f.machine:reset(cycle) end
     if f.lift then f.lift:reset() end
+    if f.index==1 then f.runTime=0 f.finished=false end
     f.safe,f.unsupported=nil,nil
     local pos=point(f.layout.checkpoints[f.index])
     warp(p,f,W.add(pos,v(0,0,p.CapsuleComponent:GetScaledCapsuleHalfHeight()+6)),{Pitch=f.layout.pitch or 0,Yaw=F.yaw(f.index,f.layout),Roll=0})
@@ -157,6 +159,7 @@ function F.enter(p,arena,liftFailed)
     return f
 end
 function F.tick(p,f,pos,ground,dt,attached,runState)
+    f.runTime=(f.runTime or 0)+(dt or 0)
     if f.machine then f.machine:tick(p,pos,dt,ground,runState)
     elseif f.lift then f.lift:tick(dt) end
     local layout=f.layout or stack
@@ -176,6 +179,12 @@ function F.tick(p,f,pos,ground,dt,attached,runState)
             f.index=i
             W.sound(p,i==#layout.checkpoints and 1.65 or 1.2,false)
             print("[OD] checkpoint",i,"\n")
+            if i==#layout.checkpoints and not f.finished then
+                f.finished=true
+                local rec=Records.record("Stack",f.runTime or 0)
+                print(string.format("[OD] STACK CLEAR time=%.1fs medal=%s pb=%.1fs%s\n",
+                    f.runTime or 0,rec.medal,rec.bestTime or 0,rec.isNewBest and " (NEW PB!)" or ""))
+            end
             break
         end
     end

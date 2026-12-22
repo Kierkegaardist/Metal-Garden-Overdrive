@@ -476,6 +476,8 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
     local overclock=dm and dm.crownExposed
     local hp,hr=m:getHullFrame()
     local anySpotted=false
+    -- The lights go back to sweeping while the Eye has the bow.
+    local yield=require("colossus_boss").eyeTurn(m)
     for _,sl in ipairs(hz.searchlights) do
         if trackDown and sl.side==1 then
             sl.los=false
@@ -490,6 +492,7 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
                 local d=len(add(pos,hub,-1))
                 sl.los=d<24000 and not W.hit(p,hub,pos)
             end
+            if yield then sl.los=false end
             -- A shell in the air pins the light to where it will land.
             local held
             for _,f in ipairs(hz.flaks) do if f.light==sl then held=f end end

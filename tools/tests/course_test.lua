@@ -892,6 +892,17 @@ do
     W.box,W.lamp=origBox,origLamp
     FName=origFName
     local cm=colStage.machine
+    -- Flat ship deck under anybody above the hull roof, with a beam overhead.
+    -- Matches only the three rays the keel bell uses.
+    W.hit=function(_,a,b)
+        local d=W.add(b,a,-1)
+        local n=W.len(d)
+        local q=Loco.worldToLocal(a,cm:getHullFrame())
+        if math.abs(q.X)>6600 or math.abs(q.Y)>3400 or q.Z<60 then return end
+        if d.Z<-0.99*n and math.abs(n-180)<1 then return W.add(a,W.v(0,0,-90)),W.v(0,0,1),cm.hullRoot end
+        if d.Z<-0.99*n and math.abs(n-290)<1 then return W.add(a,W.v(0,0,-230)),W.v(0,0,1),cm.hullRoot end
+        if d.Z>0 and math.abs(n-9000)<1 then return W.add(a,d,0.2),W.v(0,0,-1),cm.zone3.routes[1].crane end
+    end
     check("colossus actor budget <= 450",#colStage.actors<=450,#colStage.actors)
     check("colossus moving roots <= 28",cm.lastMovingRoots<=28,cm.lastMovingRoots)
     do
@@ -1626,11 +1637,12 @@ do
             director.tick(cm,m5Player,target,true,0.05,nil)
             Warden.tick(m5Player,cm,target,0.05)
             check("Warden holds fire during toll",cm.boss.bellPhase=="windup" and not bossActor._mg)
-            for i=1,80 do
+            for i=1,120 do
                 cm.time=cm.time+0.05
                 director.tick(cm,m5Player,target,false,0.05,nil)
                 Warden.tick(m5Player,cm,target,0.05)
                 if i==60 then check("Warden holds through recovery",not bossActor._mg) end
+                if i==84 then check("Warden heavy waits out the toll's recovery",not bossActor._mg and not cm.boss.threat) end
             end
             check("Warden gets one salvo after recovery",bossActor._mg==1 and cm.boss.threat.kind=="warden")
             cm.boss.bellAge=24
@@ -1870,7 +1882,7 @@ do
         local Boss=require("colossus_boss")
         F.reset(p,colStage,false)
         check("boss director initialized with Bow Eye weakpoint, diegetic tells & actor/mover budget intact",
-            cm.boss~=nil and cm.boss.eyeActor~=nil and cm.boss.eyeOrb~=nil and cm.boss.eyeLight~=nil
+            cm.boss~=nil and cm.boss.eyeActor~=nil and #cm.boss.eyeCracks==4 and cm.boss.eyeLight~=nil
             and cm.boss.bellLight~=nil and cm.boss.sternLight~=nil and not cm.boss.eyeBlinded
             and cm.boilers[1].grateLamp~=nil and cm.boilers[1].intLamp~=nil and cm.zone4.summitLamp~=nil
             and cm.spawnedActors<=450 and cm.lastMovingRoots<=28,
@@ -2035,6 +2047,160 @@ do
         cm:tick(m5Player,sternPos,0.05,false,nil)
         check("boss Stern Exhaust Turbine jetwash catapults player upward (>=1600 cm/s)",
             m5Player.CharacterMovement.Velocity.Z>=1600,m5Player.CharacterMovement.Velocity.Z)
+
+        -- M11: the Eye gets the bow to itself. M12: what the keel bell may touch.
+        do
+            local B=require("colossus_boss")
+            local Eye=require("colossus_eye")
+            local floor=W.hit
+            local b,now
+            local water=cm:getDeckPoint(W.v(13600,0,-1500))
+            local flank=cm:getDeckPoint(W.v(3000,9000,-1500))
+            local deck=cm:getDeckPoint(W.v(3600,1000,360))
+            local function fresh()
+                F.reset(p,colStage,false)
+                b=cm.boss
+                m5Tools["Current Player Health"]=100
+            end
+            local function run(pos,ground,n,dt)
+                for _=1,n do cm.time=cm.time+(dt or 0.05) B.tick(cm,m5Player,pos,ground,dt or 0.05,nil) end
+            end
+            fresh()
+            run(water,true,2)
+            check("first Eye look reserves the bow",B.eyeTurn(cm) and not B.claim(cm,"flak",{}) and not B.claim(cm,"warden",{}))
+            check("a refused weapon keeps no place in the queue",next(b.waiting)==nil)
+            run(flank,true,2)
+            check("flank start is never stalled",not B.eyeTurn(cm) and B.claim(cm,"flak",{}))
+            fresh()
+            b.eyeCooldown=99
+            for _=1,240 do b.eyeAge=0 run(water,true,1) end
+            check("an Eye that never fires gives the bow back",not B.eyeTurn(cm))
+            fresh()
+            local sl=cm.hazards.searchlights[1]
+            run(water,true,30)
+            check("Eye owns its first charge",b.threat and b.threat.kind=="eye")
+            sl.los,sl.checkAt=true,cm.time+99
+            require("colossus_hazards").tick(cm,m5Player,water,0.05,nil)
+            check("searchlights stand down for the Eye",not sl.los and not sl.spotted)
+            local ended
+            for i=1,200 do
+                run(W.add(water,W.v(1500,0,0)),true,1)
+                if not ended and b.eyePhase=="idle" then ended=cm.time end
+                if ended and cm.time-ended>Eye.SCAR_TIME+0.2 then break end
+            end
+            check("flak waits until the cut has cooled",ended and #b.eyeScar==0 and not B.claim(cm,"flak",{}))
+            run(water,true,30)
+            check("flak returns after the first lesson",B.claim(cm,"flak",{}))
+
+            -- One clock.
+            local prev=B.toll(0)
+            local jump=0
+            for i=1,240 do
+                local s=B.toll(i/100)
+                if i<240 then jump=math.max(jump,math.abs(s.lift-prev.lift),math.abs(s.pull-prev.pull)) end
+                prev=s
+            end
+            check("toll motion is continuous",jump<2.2,jump)
+            check("three beats, one strike",B.toll(0).beat==1 and B.toll(0.8).beat==2 and B.toll(1.6).beat==3
+                and not B.toll(2.399).strike and B.toll(2.4).strike and B.toll(2.4).lift==0 and B.toll(2.4).pull==0)
+
+            -- Surfaces.
+            fresh()
+            W.hit=function() return W.copy(deck),W.v(0,0,1),{IsValid=function() return true end,GetAddress=function() return -5 end} end
+            b.bellAge=30
+            run(deck,true,4)
+            check("a cliff beside the hull never starts a toll",b.bellPhase=="idle")
+            W.hit=function() end
+            run(deck,true,4)
+            check("no surface, no toll",b.bellPhase=="idle")
+            W.hit=floor
+            for name,z in pairs({water=-5200,undercarriage=-3000,boilers=-900}) do
+                fresh()
+                b.bellAge=30
+                run(cm:getDeckPoint(W.v(0,900,z)),true,6)
+                check("no toll in the "..name.." under the hull",b.bellPhase=="idle" and m5Tools["Current Player Health"]==100)
+            end
+            fresh()
+            b.bellAge=30
+            W.hit=function(a1,a,c) if c.Z>a.Z then return end return floor(a1,a,c) end
+            run(deck,true,10)
+            check("first toll waits for an overhead hook",b.bellPhase=="idle" and not b.threat)
+            W.hit=floor
+            run(deck,true,1)
+            check("first toll starts under a hook",b.bellPhase=="windup" and b.bellAnchor.Z>deck.Z+450)
+
+            -- The seams belong to the ship.
+            local before={}
+            for i,s in ipairs(b.bellSites) do before[i]=W.copy(s.off) end
+            run(W.add(deck,W.v(1200,300,0)),true,10)
+            local same=#before>8
+            for i,s in ipairs(b.bellSites) do same=same and W.len(W.add(s.off,before[i],-1))==0 end
+            check("seams never follow the player",same and #b.bellSeams==8 and #b.bellLips==8,#before)
+            for _,s in ipairs(b.bellSites) do
+                same=same and math.abs(s.off.X/B.SEAM.X-math.floor(s.off.X/B.SEAM.X+0.5))<1e-3
+            end
+            check("seams sit on the hull lattice",same)
+
+            -- Jump window. Only the strike frame reads the feet.
+            local function toll(groundAt)
+                fresh()
+                b.bellAge=30
+                run(deck,true,1,0.01)
+                local n=0
+                while b.bellPhase=="windup" and n<300 do n=n+1 run(deck,groundAt(b.bellAge+0.01),1,0.01) end
+                return 100-m5Tools["Current Player Health"],cm.stats.bellDodges or 0
+            end
+            local hurt,dodge=toll(function() return true end)
+            check("standing through the strike hurts once",hurt==20 and dodge==0,hurt)
+            hurt,dodge=toll(function(t) return t<2.39 end)
+            check("a jump one frame early is a dodge",hurt==0 and dodge==1)
+            hurt,dodge=toll(function(t) return t<1.0 or t>2.2 end)
+            check("landing before the strike is not a dodge",hurt==20 and dodge==0)
+            run(deck,true,10,0.05)
+            check("landing after the strike is safe",m5Tools["Current Player Health"]==80)
+            fresh()
+            b.bellAge=30
+            run(deck,true,1)
+            W.hit=function() end
+            run(deck,true,60)
+            W.hit=floor
+            check("feet off the ship take nothing and earn nothing",m5Tools["Current Player Health"]==100 and (cm.stats.bellDodges or 0)==0)
+
+            -- Both bells at once.
+            fresh()
+            b.bellAge=30
+            run(deck,true,12)
+            local age=b.bellAge
+            local heard={}
+            local fxAt=W.fxAt
+            W.fxAt=function(_,key,_,pitch,_,channel) heard[channel or key]=pitch end
+            check("the summit bell still answers during a keel toll",cm:ringSummitBell(m5Player,nil,"revolver"))
+            check("ringing it leaves the keel clock alone",b.bellPhase=="windup" and b.bellAge==age and b.threat.kind=="bell")
+            check("ringing it asks for no jump and grants no buff",m5Tools["Current Player Health"]==100
+                and B.overdriveMultiplier(cm)==1 and (cm.stats.bellDodges or 0)==0)
+            local high=heard.summit_bell_toll
+            heard={}
+            run(deck,false,60)
+            check("keel tolls low, summit chimes high",heard.boss_bell_toll and heard.boss_bell_toll<0.7 and high>1.2)
+            check("the keel strike never swings the summit clapper",cm.stats.bellTolls==1 and cm.stats.bellDodges==1)
+            -- Decorative bells keep quiet inside a phrase.
+            fresh()
+            b.bellAge=30
+            run(deck,true,4)
+            heard={}
+            require("colossus_dismantle").destroySystem(m5Player,cm,cm.dismantle.systems[1],"shotgun")
+            local rung=false
+            for k in pairs(heard) do if k:find("^sys_bell") then rung=true end end
+            check("decorative bells stay silent in a phrase",not rung)
+            W.fxAt=fxAt
+            fresh()
+            b.bellAge=30
+            run(deck,true,20)
+            F.reset(p,colStage,false)
+            check("restart mid-phrase leaves nothing behind",b.bellPhase=="idle" and #b.bellSites==0 and #b.bellSeams==0
+                and #b.bellLips==0 and not b.bellAnchor and not B.phrase(cm))
+            F.reset(p,colStage,false)
+        end
 
         -- 7. The Scrape (Impervious): it walks the bay, can't be hurt and never attacks.
         F.reset(p,colStage,false)

@@ -43,6 +43,13 @@ local BP_NAMES={
     chain="BP_Colossus_ChainPipe",
     tower="BP_Colossus_CitadelTower",
     belfry="BP_Colossus_SummitBelfry",
+    LockPlate="BP_Colossus_LockPlate",
+    SteamDoor="BP_Colossus_SteamDoor",
+    RamBelt="BP_Colossus_RamBelt",
+    JibSeat="BP_Colossus_JibSeat",
+    CatchBand="BP_Colossus_CatchBand",
+    StrikeDogs="BP_Colossus_StrikeDogs",
+    GlassTooth="BP_Colossus_GlassTooth",
     lens="BP_Colossus_HarborLens",
     flywheel="BP_Colossus_Flywheel",
     gantry="BP_Colossus_BoilerGantry",
@@ -81,6 +88,8 @@ local SLOT_MATERIALS={
     GrateSteel="MI_Metal_Floor_02",
     SupportSteel="MI_Metal_29",
     OxideTrim="MI_RustedMetal_05",
+    CatchPaint="MI_Metal_Yellow_01",
+    RamPaint="MI_IndustrialStripes_01",
     FurnaceEmber="MI_Emissive_Orange",
 }
 local WARM_FURNACE={R=1.0,G=0.38,B=0.08,A=1}
@@ -217,6 +226,16 @@ local function applySlotMaterials(actor,key,m)
             elseif key=="legLock" and dialOrder[slot] then
                 m.lockSlots=m.lockSlots or {}
                 m.lockSlots[dialOrder[slot]]=i
+            elseif slot=="GrateSteel" and (key=="LockPlate" or key=="SteamDoor") then
+                map="T_Walk_D"
+                slot="DeckSteel"
+            elseif slot=="GrateSteel" and (key=="CatchBand" or key=="RamBelt") then
+                name=key=="CatchBand" and "CatchPaint" or "RamPaint"
+            elseif slot=="GrabNickel" and key=="StrikeDogs" then
+                name="CatchPaint"
+            elseif slot=="GrabNickel" and key=="GlassTooth" then
+                map="T_Cast_D"
+                slot="Concrete"
             elseif slot=="GrabNickel" then
                 map="T_Cast_D"
                 slot="SupportSteel"
@@ -253,7 +272,17 @@ local function applySlotMaterials(actor,key,m)
                     bound=bound+1
                 end
             elseif W.valid(loadedMaterials[name]) then
-                c:SetMaterial(i,loadedMaterials[name])
+                -- Pale ochre enamel stays readable in the shadow of the bell
+                -- and jib. Keep the paint non-emissive and local to the fitting.
+                local paint=loadedMaterials[name]
+                if key=="StrikeDogs" or (key=="RamBelt" and name=="RamPaint") then
+                    local mid=c:CreateDynamicMaterialInstance(i,paint,FName("None"))
+                    if W.valid(mid) then
+                        mid:SetVectorParameterValue(FName("Color Tint"),{R=4,G=3.65,B=2.6,A=1})
+                        paint=mid
+                    end
+                end
+                c:SetMaterial(i,paint)
                 bound=bound+1
             end
         end
@@ -316,14 +345,43 @@ function Colossus:showSweep(cr,level)
     cr.level=level
 end
 
-function Colossus:showDial(level)
-    local d=self.dial
-    if not d or level==d.level or not W.valid(d.component) then return end
-    for ring,index in pairs(d.slots) do
-        local mat=loadedMaterials[ring<=level and "FurnaceEmber" or "DarkIron"]
-        if W.valid(mat) then d.component:SetMaterial(index,mat) end
+-- The stock ember is a hundred times white and clips to a flat disc. Tint our
+-- own copies so the rings stay amber and the glass brightens as it focuses.
+local function ember(d,name)
+    d.tint=d.tint or {}
+    local mid=d.tint[name]
+    if W.valid(mid) then return mid end
+    local base=loadedMaterials.FurnaceEmber
+    if W.valid(base) and d.component.CreateDynamicMaterialInstance then
+        mid=d.component:CreateDynamicMaterialInstance(d.slots[0],base,FName("None"))
     end
-    d.level=level
+    if W.valid(mid) then d.tint[name]=mid return mid end
+    return base
+end
+local function tint(mid,k)
+    if W.valid(mid) and mid.SetVectorParameterValue then
+        mid:SetVectorParameterValue(FName("Color Tint"),{R=k,G=0.36*k,B=0.09*k,A=1})
+    end
+end
+function Colossus:showDial(level,heat)
+    local d=self.dial
+    if not d or not W.valid(d.component) then return end
+    if level~=d.level then
+        d.level=level
+        local lit,glass=ember(d,"ring"),ember(d,"glass")
+        tint(lit,7)
+        for ring,index in pairs(d.slots) do
+            local mat=ring==0 and glass or ring<=level and lit or loadedMaterials.DarkIron
+            if W.valid(mat) then d.component:SetMaterial(index,mat) end
+        end
+        d.heat=nil
+    end
+    -- Out for good: a black socket, not a dim lamp.
+    local k=level<0 and 0.004 or 0.6+26*math.min(1.2,heat or 0.2)^2
+    if not d.heat or math.abs(k-d.heat)>0.04*d.heat then
+        d.heat=k
+        tint(ember(d,"glass"),k)
+    end
 end
 
 -- Each lock owns its material overrides. Update only on a pressure change,
@@ -541,9 +599,9 @@ function Colossus:ringSummitBell(p,wp,source)
     local bellWp=wp or self:getDeckPoint(v(-400,-700,8250))
     W.vfx(p,"sparks",bellWp,2.4)
     W.vfx(p,"dustWide",daisWp,3.2)
-    W.fxAt(p,"bell",bellWp,0.52,1.0,"summit_bell_toll")
-    W.fxAt(p,"ring",bellWp,0.42,0.85,"summit_bell_overtone")
-    W.fxAt(p,"stoneShake",daisWp,0.68,0.88,"summit_bell_shake")
+    -- High and short, with no countdown. The keel bell is the low one.
+    W.fxAt(p,"ring",bellWp,1.32,0.95,"summit_bell_toll")
+    W.fxAt(p,"bell",bellWp,1.45,0.55,"summit_bell_overtone")
     if self.lastRunState then
         self.lastRunState.dip=math.max(self.lastRunState.dip or 0,3.2)
     end
@@ -795,7 +853,7 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
             end
             if self.stats then self.stats.legsCrippled=(self.stats.legsCrippled or 0)+1 end
             W.fxAt(p,"horn",wp,0.56,0.9,"cripple")
-            W.fxAt(p,"bell",worldAt(self.loco.bellHinge),0.70,0.88,"col_bell_kneel")
+            if not Boss.phrase(self) then W.fxAt(p,"bell",worldAt(self.loco.bellHinge),0.70,0.88,"col_bell_kneel") end
             W.fxAt(p,"stoneShake",worldAt(self.loco.hullPos),0.72,0.86,"col_kneel_stone")
             W.fxAt(p,"machineFar",worldAt(self.loco.hullPos),0.76,0.78,"col_kneel_mech")
             self:rewardSiphon(p,25,"leg_cripple")
@@ -1189,15 +1247,15 @@ function Colossus:tick(p,pos,dt,ground,runState)
     self.lastDeckOrigin,self.lastDeckRot=self:getHullFrame()
     Loco.step(self.loco,dt,function(rx,ry) return self:sampleSeabed(rx,ry,p) end)
     local curBell=self.loco.bellAngle or 0
-    if not (self.boss and (self.boss.bellPhase=="windup" or self.boss.bellBlastAge))
-        and prevBell*curBell<0 and math.abs(curBell-prevBell)>0.0005 and self.time>=(self.bellTollAt or 0) then
+    local phrase=Boss.phrase(self)
+    if not phrase and prevBell*curBell<0 and math.abs(curBell-prevBell)>0.0005 and self.time>=(self.bellTollAt or 0) then
         self.bellTollAt=self.time+6.0
         local bp=worldAt(self.loco.bellHinge)
         W.fxAt(p,"bell",bp,0.72,0.82,"col_bell_toll")
         W.fxAt(p,"ring",bp,0.34,0.42,"col_bell_overtone")
     end
     -- Subtle directional groaning hull steel across alternating superstructure quadrants.
-    if self.time>=(self.ambientCreakAt or 6.0) then
+    if not phrase and self.time>=(self.ambientCreakAt or 6.0) then
         self.ambientCreakAt=self.time+8.5
         local qIdx=(math.floor(self.time/8.5)%3)
         local off=(qIdx==0) and v(3600,0,1600) or ((qIdx==1) and v(-3600,0,1800) or v(0,0,5400))
@@ -1212,11 +1270,8 @@ function Colossus:tick(p,pos,dt,ground,runState)
     -- Bias the shared hinge before placing both the bronze and its boarding stirrups.
     local toll=self.boss
     if toll and toll.bellPhase=="windup" then
-        local t=math.min(2.4,toll.bellAge+dt)
-        local u=math.min(1,t/2.05)
-        local drop=math.max(0,(t-2.05)/0.35)
-        self.bellPull=14*u*u*(3-2*u)*(1-drop*drop)
-        if t>=2.4 then self.bellPull=nil end
+        local pose=Boss.toll(toll.bellAge+dt)
+        self.bellPull=not pose.strike and pose.pull or nil
     elseif self.bellPull then
         -- Sabotage or losing the deck releases the chain without a hit.
         self.bellPull=self.bellPull*math.exp(-dt*5.5)
@@ -1224,6 +1279,17 @@ function Colossus:tick(p,pos,dt,ground,runState)
     end
     if self.bellPull then
         self.loco.bellRot=Loco.composeRot(self.loco.bellRot,{Pitch=self.bellPull,Yaw=0,Roll=0})
+    end
+    -- The keel chains draw straight as the striker winds back.
+    local strain=(self.bellPull or 0)/14
+    if self.keelChains and strain~=(self.chainStrain or 0) then
+        self.chainStrain=strain
+        for _,ch in ipairs(self.keelChains) do
+            local c=W.valid(ch.actor) and ch.actor.StaticMeshComponent
+            if W.valid(c) and c.K2_SetRelativeRotation then
+                c:K2_SetRelativeRotation({Pitch=0,Yaw=0,Roll=ch.roll*(1-0.8*strain)},false,{},true)
+            end
+        end
     end
     self:applyTransforms(false)
 
@@ -1240,7 +1306,7 @@ function Colossus:tick(p,pos,dt,ground,runState)
         if b then
             local level=b.eyeBlinded and -1 or b.eyePhase=="fire" and 3
                 or b.eyePhase=="charge" and math.min(3,1+math.floor(b.eyeAge/0.7)) or 0
-            self:showDial(level)
+            self:showDial(level,b.eyeHeat)
             shutterPose(self,b,false)
         end
         Collapse.tick(p,self,pos,ground,dt,runState)
@@ -1269,7 +1335,7 @@ function Colossus:tick(p,pos,dt,ground,runState)
             W.fxAt(p,"impactLarge",wp,0.52,0.85,"col_impact_"..ev.leg)
             local creakKey=(self.footfalls%3==0) and "creak2" or ((self.footfalls%3==1) and "creak3" or "creak")
             W.fxAt(p,creakKey,add(wp,v(0,0,3500)),0.58,0.68,"col_creak_"..ev.leg)
-            if self.footfalls%4==0 then
+            if self.footfalls%4==0 and not Boss.phrase(self) then
                 local hornKey=(self.footfalls%8==0) and "foghorn2" or "foghorn"
                 W.fxAt(p,hornKey,worldAt(self.loco.hullPos),0.74,0.90,"col_horn")
             end
@@ -1369,6 +1435,22 @@ function C.build(p,f)
     self.sweepKit=loadedClasses.sweep and true or false
     self.frameKit=loadedClasses.frame and true or false
     self.spawnPart=spawnPart
+    self.lockPlate=loadedClasses.LockPlate~=nil
+    self.dressHatch=function(a,mat)
+        if W.valid(a) and a.StaticMeshComponent then
+            local c=a.StaticMeshComponent
+            if mat=="deck" then bindBayMap(c,0,"DeckSteel","T_Walk_D") return end
+            -- Soot-dark, so a lifted hatch reads as an opening.
+            if W.valid(loadedMaterials.DarkIron) then
+                local mid=c:CreateDynamicMaterialInstance(0,loadedMaterials.DarkIron,FName("None"))
+                if W.valid(mid) then mid:SetVectorParameterValue(FName("Color Tint"),{R=0.012,G=0.011,B=0.010,A=1}) end
+            end
+        end
+    end
+    -- The same bronze as the leg locks: bare metal means it can be struck.
+    self.dressBronze=function(a)
+        if W.valid(a) and a.StaticMeshComponent then bindBayMap(a.StaticMeshComponent,0,"Concrete","T_Bronze_D") end
+    end
     self.spawnTransient=function(key,pos,rot,proxySize,proxyMat,solid)
         local isSolid=solid~=false
         local cls=loadedClasses[key]
@@ -1478,6 +1560,8 @@ function C.build(p,f)
             local a=spawnPart("chain",wp,Loco.composeRot(hr,localRot),v(400,400,3600),"iron")
             self:attachToHull(a,off,localRot,v(1,1,scZ))
             self:registerActor(a,"chain",true,off,localRot)
+            self.keelChains=self.keelChains or {}
+            table.insert(self.keelChains,{actor=a,roll=localRot.Roll})
         end
     end
 
@@ -1557,7 +1641,7 @@ function C.build(p,f)
     -- 5. Swinging Bell-Pendulum under midship keel
     self.bellActor=spawnPart("bell",worldAt(loco.bellHinge),loco.bellRot,v(1600,1600,2600),"iron")
     self:registerActor(self.bellActor,"bell",false)
-    local function linked(parent,origin,rot,off,size,mat,role,tilt,cyl)
+    local function linked(parent,origin,rot,off,size,mat,role,tilt,cyl,fitting)
         local pos=Loco.localToWorld(off,origin,rot)
         local r=tilt and Loco.composeRot(rot,tilt) or rot
         local isCyl=cyl or (mat=="cable" and size.Z>size.X*2 and size.Z>size.Y*2)
@@ -1565,7 +1649,9 @@ function C.build(p,f)
         local service=role and (role:match("^cover_") and "hatch" or role:match("^sys_") and "drum")
         local boiler=role and (role:match("^boiler_grate_") and "hatch" or role:match("^boiler_valve_") and "drum")
         service=service or boiler
-        if role and role:match("^ord_") and loadedClasses.bottle then
+        if fitting and loadedClasses[fitting] and not role then
+            a=spawnPart(fitting,pos,r,size,mat,false)
+        elseif role and role:match("^ord_") and loadedClasses.bottle then
             a=spawnPart("bottle",pos,r,size,mat,true)
         elseif role and (role:match("^pin_") or role:match("^cargo_pin_")) and loadedClasses.fuse then
             local facing=role:match("^cargo_pin_") and -1 or 1

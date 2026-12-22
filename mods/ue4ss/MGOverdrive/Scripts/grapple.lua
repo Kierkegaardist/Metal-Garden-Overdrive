@@ -137,7 +137,13 @@ function G.release(p,s)
                 cm:SetMovementMode(3,0)
                 cm.Velocity=vel
                 local pp=p.K2_GetActorLocation and p:K2_GetActorLocation() or nil
-                if pp then
+                local m=s.course and s.course.machine
+                if role=="grab_mount" and m and m.grabPVel then
+                    -- The bucket kicks back against the pull and sheds its water.
+                    m.grabPVel=m.grabPVel-5*load*(dir.X>=0 and 1 or -1)
+                    m.grabRVel=m.grabRVel+3*load
+                    for i=-1,1 do W.vfx(p,"vapor",add(g.anchor,v(i*130,-i*90,-420)),0.9) end
+                elseif pp then
                     W.vfx(p,"steam",pp,1.5)
                     W.vfx(p,"sparks",pp,1.2)
                 end

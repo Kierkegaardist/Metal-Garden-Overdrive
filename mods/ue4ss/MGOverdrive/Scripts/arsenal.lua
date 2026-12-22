@@ -208,7 +208,7 @@ end
 
 -- Carry the dodge reward from the firing hand toward the native flash
 -- socket. Follow recoil and weapon swaps without writing to the weapon mesh.
-local function illuminate(p,g,m,t)
+local function illuminate(p,g,m,t,grip)
     local b=m and m.boss
     local left=b and (b.overdriveUntil or 0)-(m.time or 0) or 0
     if left<=0 and not g.odLight then return end
@@ -233,13 +233,21 @@ local function illuminate(p,g,m,t)
     local wp=add(hand,delta,W.len(delta)<145 and travel or 0)
     local yaw=math.rad(p.Controller.PlayerCameraManager:GetCameraRotation().Yaw)
     wp=add(wp,v(math.sin(yaw),-math.cos(yaw),ads and 1.15 or 0.45),12)
+    -- On a taut line the pulse runs down the cable into the glove first.
+    local since=4-left
+    if since<0.42 and grip and grip.latched and grip.anchor then
+        local glove=grip.seated or hand
+        local run=math.min(1,since/0.3)
+        local far=add(glove,W.unit(add(grip.anchor,glove,-1)),math.min(900,W.len(add(grip.anchor,glove,-1))))
+        wp=run<1 and add(far,add(glove,far,-1),run*run) or add(glove,add(wp,glove,-1),(since-0.3)/0.12)
+    end
     if not W.valid(g.odLight) then
-        g.odLight=W.lamp(p,wp,{R=1,G=0.65,B=0.11,A=1},78,0)
+        g.odLight=W.lamp(p,wp,{R=1,G=0.89,B=0.32,A=1},78,0)
     end
     local a=g.odLight
     if W.valid(a) then
         a:K2_SetActorLocation(wp,false,{},true)
-        local power=long and (1700+350*(1-k)) or (3600+2400*(1-k))
+        local power=long and (520+260*(1-k)) or (1100+900*(1-k))
         if ads then power=power*(weapon==2 and 0.32 or 0.65) end
         a.PointLightComponent:SetIntensity(power*math.min(1,left/4))
     end
@@ -249,7 +257,7 @@ function A.tick(p,s,player,fire,blocked,resolve)
     s.machine=player.course and player.course.machine
     local g,t=s.gun,p.BP_PlayerTools
     local now=s.time
-    illuminate(p,g,s.machine,t)
+    illuminate(p,g,s.machine,t,player.grip)
     if g.fade and now>=g.fade then
         W.destroy(g.beam.rope)
         g.beam.rope,g.fade=nil,nil

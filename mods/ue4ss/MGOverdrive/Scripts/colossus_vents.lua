@@ -30,7 +30,7 @@ function Vents.build(m,p,s,tag,keep,fixed,countActor)
     countActor(fixed(v(s*Vents.LIDS[2],s*Vents.Y,350),v(1500,520,4),"metalBlack"))
     for i,x in ipairs(Vents.LIDS) do
         local off=v(s*x,s*Vents.Y,Vents.DECK+7)
-        pg.lids[i]={x=x,off=off,angle=0,actor=countActor(fixed(off,Vents.SIZE,"metalAged"))}
+        pg.lids[i]={x=x,off=off,angle=0,actor=countActor(fixed(off,Vents.SIZE,"metalAged",nil,nil,false,"SteamDoor"))}
     end
     -- Boiler light from down the duct. It follows the pressure and lights the steam.
     local hp,hr=m:getHullFrame()

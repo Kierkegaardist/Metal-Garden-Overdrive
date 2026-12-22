@@ -49,12 +49,12 @@ function Crane.build(m,p,s,tag,keep,fixed,countActor)
     m:registerActor(jib,"crane_arm"..tag,false)
     local cr={id="crane"..tag,side=s,pivotOff=pivotOff,radius=Crane.RADIUS,actor=jib}
     -- Shelf that carries the kingpin, let into the pier.
-    countActor(fixed(v(s*2610,s*2745,1903),v(480,300,70),"metalBlack"))
+    countActor(fixed(v(s*2610,s*2745,1903),v(480,300,70),"metalBlack",nil,nil,false,"JibSeat"))
     local at=v(s*1700,s*2745,1500)
     cr.trolley=countActor(fixed(at,v(170,190,60),"metalBlack"))
     cr.chain=countActor(fixed(at,v(26,26,100),"cable",nil,nil,true))
     cr.drum=countActor(fixed(at,v(246,246,236),"rust1","crane_drum"..tag,nil,true))
-    cr.belt=countActor(fixed(at,v(270,270,62),"stripes",nil,nil,true))
+    cr.belt=countActor(fixed(at,v(270,270,62),"stripes",nil,nil,true,"RamBelt"))
     Crane.reset(cr)
     return cr
 end

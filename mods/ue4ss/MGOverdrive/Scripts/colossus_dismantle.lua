@@ -287,7 +287,7 @@ function D.exposeCrown(p,m)
     W.vfx(p,"megaBoom",wp,2.4)
     W.fxAt(p,"foghorn2",wp,0.64,1.0,"crown_expose_horn")
     W.fxAt(p,"heavyDoor",wp,0.68,0.92,"crown_expose_shutter")
-    W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.62,0.92,"crown_expose_bell")
+    if not require("colossus_boss").phrase(m) then W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.62,0.92,"crown_expose_bell") end
     L.stagger(m.loco,2.6,-3.2,3.4)
     updateHullDamageState(m)
     if m.announce then m:announce("CROWN CITADEL EXPOSED — DETONATE THE CORE!",4.5) end
@@ -324,7 +324,7 @@ function D.destroySystem(p,m,sys,source)
     W.vfx(p,"wallBreak",wp,2.0)
     W.fxAt(p,"explosion",wp,0.68,0.95,"sys_boom_"..sys.id)
     W.fxAt(p,"stoneShake",wp,0.72,0.86,"sys_groan_"..sys.id)
-    W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.68,0.82,"sys_bell_"..sys.id)
+    if not require("colossus_boss").phrase(m) then W.fxAt(p,"bell",m:toWorld(m.loco.bellHinge),0.68,0.82,"sys_bell_"..sys.id) end
     L.stagger(m.loco,2.0,(sys.spec.listPitch or 0)*1.6,(sys.spec.listRoll or 0)*1.6)
     updateHullDamageState(m)
     if m.rewardSiphon then m:rewardSiphon(p,25,"sys_"..sys.id) end

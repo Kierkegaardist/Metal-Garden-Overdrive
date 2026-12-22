@@ -43,13 +43,15 @@ end
 local function tracked(m,actor)
     return W.valid(actor) and actor.GetAddress and m.tracked[actor:GetAddress()]~=nil
 end
-local function glow(b,intensity,scale)
+-- Spill on the rim. The glass itself is lit in Colossus:showDial from eyeHeat.
+local function glow(b,intensity)
     local c=W.valid(b.eyeLight) and b.eyeLight.PointLightComponent
-    if W.valid(c) and c.SetIntensity then c:SetIntensity(intensity) end
-    if W.valid(b.eyeOrb) and b.eyeOrb.SetActorScale3D then
-        b.eyeOrb:SetActorScale3D(v(scale,scale,scale))
-    end
+    if W.valid(c) and c.SetIntensity then c:SetIntensity(math.max(0,intensity)*0.3) end
+    b.eyeHeat=math.max(0,intensity)/110000
 end
+local AXIS=v(math.cos(0.32),0,-math.sin(0.32))
+-- Splinters left in the socket: length, turn about the glass, offset.
+local CRACKS={{170,204,118},{185,252,122},{140,294,100},{165,334,114}}
 
 -- The lamp is a spotlight, so the pool on the ground is the footprint.
 local function aim(b,from,to,cone,intensity,color)
@@ -125,7 +127,7 @@ function Eye.release(b,cooldown)
     b.eyePath=nil
     b.eyeImpact=nil
     aim(b,nil,nil,9,0)
-    glow(b,22000,1.25)
+    glow(b,22000)
 end
 
 function Eye.clear(b)
@@ -152,11 +154,17 @@ function Eye.build(m,p,b,fixed,track)
         if target.StaticMeshComponent and target.StaticMeshComponent.SetCastShadow then target.StaticMeshComponent:SetCastShadow(false) end
         b.actorCount=b.actorCount+1
     end
-    local orb=fixed(add(Eye.OFF,v(-200,0,66)),v(130,130,130),"beacon",nil,nil,true)
-    if W.valid(orb) then
-        b.eyeOrb=orb
-        if orb.StaticMeshComponent and orb.StaticMeshComponent.SetCastShadow then orb.StaticMeshComponent:SetCastShadow(false) end
-        b.actorCount=b.actorCount+1
+    b.eyeCracks={}
+    for i,c in ipairs(CRACKS) do
+        local a=math.rad(c[2])
+        -- In the plane of the glass: across is hull Y, up tilts with the optic.
+        local at=add(add(Eye.OFF,AXIS,2),v(math.sin(0.32)*math.sin(a),math.cos(a),math.cos(0.32)*math.sin(a)),c[3])
+        local shard=fixed(at,v(9,c[1],10),"hullLight",nil,{Pitch=-18.335,Yaw=0,Roll=-c[2]},false,"GlassTooth")
+        if W.valid(shard) then
+            hide(shard,true)
+            b.eyeCracks[i]=shard
+            b.actorCount=b.actorCount+1
+        end
     end
     local function ride(a)
         if W.valid(a) and m.hullRoot and a.K2_AttachToActor then
@@ -186,7 +194,7 @@ function Eye.reset(m,b)
     Eye.release(b,1.25)
     if b.eyeInfo then b.eyeInfo.hp,b.eyeInfo.maxHp=b.eyeMaxHp,b.eyeMaxHp end
     if W.valid(b.eyeActor) and b.eyeActor.SetActorEnableCollision then b.eyeActor:SetActorEnableCollision(true) end
-    hide(b.eyeOrb,false)
+    for _,a in ipairs(b.eyeCracks or {}) do hide(a,true) end
 end
 
 -- A hit knocks the lamp out of focus. The pool visibly opens again, and a
@@ -215,11 +223,11 @@ function Eye.hit(p,m,damage,weapon,point,charge)
         b.eyeScar={}
         if b.eyeInfo then b.eyeInfo.revision=(b.eyeInfo.revision or 0)+1 end
         if W.valid(b.eyeActor) and b.eyeActor.SetActorEnableCollision then b.eyeActor:SetActorEnableCollision(false) end
-        hide(b.eyeOrb,true)
-        glow(b,0,1.25)
+        for _,a in ipairs(b.eyeCracks or {}) do hide(a,false) end
+        glow(b,0)
         W.vfx(p,"megaBoom",wp,2.8)
         W.vfx(p,"wallBreak",wp,2.2)
-        W.vfx(p,"smoke",wp,2.6)
+        W.vfx(p,"smoke",wp,1.1)
         W.fxAt(p,"explosion",wp,0.58,1.0,"bow_eye_boom")
         W.fxAt(p,"foghorn2",wp,0.55,1.0,"bow_eye_shriek")
         W.fxAt(p,"stoneShake",wp,0.68,0.90,"bow_eye_shake")
@@ -249,7 +257,7 @@ function Eye.hit(p,m,damage,weapon,point,charge)
     return piercing
 end
 
-local function iris(m,b,intensity,scale)
+local function iris(m,b,intensity)
     local hit=b.eyeRecoil
     if hit then
         local t=(m.time or 0)-hit.at
@@ -258,11 +266,10 @@ local function iris(m,b,intensity,scale)
         else
             local flash=math.max(0,1-t/0.07)*hit.strength
             local close=math.sin(t*math.pi/0.26)*math.exp(-5*t)*hit.strength
-            scale=scale*(1-0.8*close)
             intensity=intensity*(1-1.08*close)+65000*flash
         end
     end
-    glow(b,intensity,scale)
+    glow(b,intensity)
 end
 
 local function segment(a,c,x)
@@ -362,10 +369,10 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
     if b.eyeBlinded then
         -- The wound stays readable from 150 m for the rest of the climb.
         if now>=(b.eyeSmokeAt or 0) then
-            b.eyeSmokeAt=now+1.35
+            b.eyeSmokeAt=now+2.3
             if not pos or len(add(pos,from,-1))<26000 then
-                W.vfx(p,"smoke",from,2.0)
-                W.vfx(p,"sparks",from,1.2)
+                W.vfx(p,"smoke",m:getDeckPoint(add(b.eyeOff,v(-240,360,560))),0.75)
+                if math.floor(now)%3==0 then W.vfx(p,"sparks",from,1.0) end
             end
         end
         return
@@ -378,11 +385,16 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
     end
     if b.eyePhase=="idle" then
         local breath=math.sin(now*2.4)
-        iris(m,b,22000*(0.82+0.28*breath),1.25+0.12*breath)
+        iris(m,b,22000*(0.82+0.28*breath))
         b.eyeAge=b.eyeAge+dt
         local cd=b.act>=3 and ACTIVE_COOLDOWN.angry or ACTIVE_COOLDOWN.calm
-        if seen and b.eyeAge>=math.min(b.eyeCooldown,cd)
-            and not W.hit(p,from,pos,b.eyeActor) and claim(m,"eye") then
+        local ready=b.eyeAge>=math.min(b.eyeCooldown,cd)
+        local clear=seen and (ready or not b.bowTaught) and not W.hit(p,from,pos,b.eyeActor)
+        if clear and not b.bowTaught then
+            b.lookAt=now
+            b.lookFrom=b.lookFrom or now
+        end
+        if clear and ready and claim(m,"eye") then
             b.eyePhase="charge"
             b.eyeAge=0
             b.eyeTarget=footing(m,p,pos)
@@ -419,7 +431,7 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
             W.fxAt(p,"hiss",b.eyeTarget,0.8,0.8,"bow_eye_simmer")
             if m.announce then m:announce("THE LINE IS BOILING — CROSS IT OR SWING",1.8) end
         end
-        iris(m,b,28000+60000*u*u,1.2+0.3*u)
+        iris(m,b,28000+60000*u*u)
         if b.eyePath then
             -- The lamp swings to where the cut begins while the line heats up.
             local k=clamp((b.eyeAge-Eye.LOCK)/(Eye.CHARGE-Eye.LOCK),0,1)
@@ -451,7 +463,7 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
         end
     elseif b.eyePhase=="fire" then
         b.eyeAge=b.eyeAge+dt
-        iris(m,b,110000,1.6)
+        iris(m,b,110000)
         cut(m,b,p,from,pos,runState,hurt)
         if b.eyeAge>=Eye.CUT then
             Eye.release(b,b.act>=3 and ACTIVE_COOLDOWN.angry or ACTIVE_COOLDOWN.calm)

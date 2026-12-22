@@ -127,16 +127,21 @@ function Z.build(m,p,keep,fixed)
     zone.bow=target(2200,1540,128,"iron",true)
     zone.waist=target(2700,850,860,"iron",true)
     zone.collars={}
-    local function collar(z,d,h,mat)
-        local a=put(v(S.x,S.y,sTop+z),v(d,d,h),mat,nil,nil,true)
+    local function collar(z,d,h,mat,fitting)
+        local a=put(v(S.x,S.y,sTop+z),v(d,d,h),mat,nil,nil,true,fitting)
         table.insert(zone.collars,a)
         a:K2_AttachToActor(zone.summitBell,FName("None"),1,1,1,false)
     end
     collar(1740,94,320,"iron")
     collar(1570,376,44,"iron")
     collar(1330,376,44,"iron")
-    collar(1450,360,16,"amber")
+    collar(1450,356,120,"yellow","StrikeDogs")
     zone.readyBand=zone.collars[#zone.collars]
+    if m.dressBronze then
+        m.dressBronze(zone.summitBell)
+        m.dressBronze(zone.collars[2])
+        m.dressBronze(zone.collars[3])
+    end
 
     assert(zone.count<=Z.BUDGET,"Zone 4 over actor budget: "..zone.count)
     m.zone4=zone

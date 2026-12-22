@@ -103,6 +103,18 @@ local function captureWorld(a)
             end
         end
     end)
+    -- The Eye and the searchlights are lamps, so let the bay air carry their
+    -- light. The map stacks two height fogs and only one reaches the bay.
+    pcall(function()
+        a.haze={}
+        for _,c in ipairs(FindAllOf and FindAllOf("ExponentialHeightFogComponent") or {}) do
+            if W.valid(c) and c.SetVolumetricFog then
+                a.haze[#a.haze+1]={fog=c,on=c.bEnableVolumetricFog==true,distance=c.VolumetricFogDistance}
+                c:SetVolumetricFogDistance(24000)
+                c:SetVolumetricFog(true)
+            end
+        end
+    end)
     pcall(function()
         local ds=FindFirstOf("BP_DistantStorm_C")
         if W.valid(ds) then a.distantStorm=ds end
@@ -221,6 +233,12 @@ function Atm.clear(m)
     a.musicComp=nil
     a.stormComp=nil
     restoreWorld(a)
+    for _,h in ipairs(a.haze or {}) do
+        if W.valid(h.fog) then
+            h.fog:SetVolumetricFog(h.on)
+            if h.distance then h.fog:SetVolumetricFogDistance(h.distance) end
+        end
+    end
     m.atmosphere=nil
 end
 

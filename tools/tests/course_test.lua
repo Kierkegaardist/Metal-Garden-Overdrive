@@ -1063,16 +1063,126 @@ do
         check("m5 footfall shockwave friendly-fire kills defender",
             fakeEnemy.actor["Is Dead?"]==true and cm.stats.friendlyKills>=1,cm.stats.friendlyKills)
 
-        -- Sweeping crane arm enters windup -> sweep -> recover when player is in Zone 3 crane yard.
+        -- Quay crane. The drum is the only thing that hurts, on both sides of the ship.
+        local Crane=require("colossus_crane")
+        local Vents=require("colossus_vents")
         local crane=cm.hazards.cranes[1]
-        check("m5 crane arm is grappleable",cm:mount(crane.actor,nil,crane.actor.pos)~=nil)
+        check("crane jib and drum are grappleable",cm:mount(crane.actor,nil,crane.actor.pos)~=nil
+            and cm:mount(crane.drum,nil,crane.drum.pos)~=nil)
+        local function yes() return true end
+        -- where(cr,age) gives the player's lane point. Returns hits, time and drum lows.
+        local function runCrane(cr,where,dt)
+            Crane.reset(cr)
+            cr.age=Crane.COOLDOWN
+            local out={hits=0,crew=0,low=9999,lowWind=9999}
+            local stub={strikeDefenders=function() out.crew=out.crew+1 return 0 end,
+                detonateOrdnance=function(_,_,o) out.ord=o end}
+            for _=1,math.floor(9/dt) do
+                local a=where(cr)
+                local q=W.v(cr.side*a.X,cr.side*a.Y,a.Z)
+                Crane.tick(cm,m5Player,cr,cm:getDeckPoint(q),q,dt,yes,function(_,_,_,_,_,imp) out.hits=out.hits+1 out.imp=imp
+                    if out.at then out.gap=cr.age-out.at end out.at=cr.age end,stub)
+                local bottom=Crane.drumAt(cr).Z-Crane.DRUM
+                if cr.phase=="windup" then
+                    out.wind=true
+                    out.lowWind=math.min(out.lowWind,bottom)
+                    if cr.way then out.lane=out.lane or Crane.hang(cr) out.moved=dist3(out.lane,Crane.hang(cr)) out.way=out.way or cr.way end
+                elseif cr.phase=="sweep" then
+                    out.swept=true
+                    out.low=math.min(out.low,bottom)
+                elseif cr.phase=="recover" then
+                    out.done=true
+                    out.lowDone=math.min(out.lowDone or 9999,math.abs(cr.swing)<0.15 and bottom or 9999)
+                end
+                if out.done and cr.phase=="idle" then break end
+            end
+            return out
+        end
+        for _,cr in ipairs(cm.hazards.cranes) do
+            for _,dt in ipairs({1/144,1/30}) do
+                local at=W.v(1300,2650,440)
+                local r=runCrane(cr,function() return at end,dt)
+                check("drum hits a still player out and back "..cr.id,r.wind and r.swept and r.done and r.hits==2,r.hits)
+                check("drum skims the deck without touching it",r.low>350 and r.low<385,r.low)
+                check("drawing back stays over head height",r.lowWind>640 and r.lowDone>640,r.lowWind.." "..tostring(r.lowDone))
+                check("line is committed once drawn back",r.moved and r.moved<90,r.moved)
+                local side=runCrane(cr,function(c) return W.v(1300,2650+((c.way and c.phase~="idle") and 260 or 0),440) end,dt)
+                check("two and a half metres off the line is safe",side.hits==0,side.hits)
+                local hop=runCrane(cr,function(c)
+                    if c.phase=="sweep" then local d=Crane.drumAt(c) return W.v(d.X,d.Y,d.Z+150) end
+                    return at
+                end,dt)
+                check("riding the drum is safe",hop.hits==0,hop.hits)
+            end
+        end
+        do
+            local r=runCrane(crane,function() return W.v(1920,3010,440) end,1/60)
+            check("drum sets off a canister on its line",r.ord~=nil)
+            local sys=cm.dismantle.byId.cooling
+            local D=require("colossus_dismantle")
+            local open,torn=D.openCover,nil
+            D.openCover=function(_,_,x,src) torn=x.id..src return true end
+            local bounce=runCrane(crane,function() return W.v(1900,2740,440) end,1/60)
+            D.openCover=open
+            check("drum tears the system cover it is baited into",torn=="coolingcrane",torn)
+            check("a rebound does not hit twice at once",bounce.hits<=2 and (bounce.gap or 9)>1,tostring(bounce.gap))
+            torn=nil
+            D.openCover=function(_,_,x) torn=x.id return true end
+            runCrane(crane,function() return W.v(1300,2700,440) end,1/60)
+            D.openCover=open
+            check("a spent swing only knocks on the armour",torn==nil,torn)
+            check("cover test left the system intact",not sys.coverOpen)
+            for a=Crane.ARC[1],Crane.ARC[2],0.05 do
+                local x,y=Crane.PIVOT.X+math.cos(a)*1550,Crane.PIVOT.Y+math.sin(a)*1550
+                if x<2015+90 and y<2205 then check("jib clears the Crown",false,x.." "..y) end
+            end
+            check("yard is out of the crane's reach",not Crane.inZone(crane,W.v(3850,1400,450)))
+        end
+
+        -- Steam vents: the column on an open lid is the hit volume.
+        do
+            local function runVents(pg,where,dt)
+                Vents.reset(pg)
+                pg.age=Vents.COOLDOWN
+                local out={hits=0,order={}}
+                local stub={strikeDefenders=function() return 0 end}
+                for _=1,math.floor(6/dt) do
+                    local a=where(pg)
+                    local q=W.v(pg.side*a.X,pg.side*a.Y,a.Z)
+                    Vents.tick(cm,m5Player,pg,cm:getDeckPoint(q),q,dt,false,yes,function() out.hits=out.hits+1
+                        local top=0 for i,id in ipairs(pg.order) do if pg.lids[id].struck then top=math.max(top,Vents.column(pg.age,i)) end end
+                        out.live=top>0 end,stub)
+                    for _,lid in ipairs(pg.lids) do
+                        if lid.blown and not out[lid.x] then out[lid.x]=true out.order[#out.order+1]=lid.x out.first=out.first or pg.age end
+                    end
+                    if pg.phase=="purge" then out.fired=true elseif out.fired then break end
+                end
+                out.phase=pg.phase
+                return out
+            end
+            for _,pg in ipairs(cm.hazards.purges) do
+                local on=runVents(pg,function() return W.v(1750,2630,440) end,1/60)
+                check("standing on a lid scalds once "..pg.id,on.hits==1 and on.live,on.hits)
+                check("pressure runs toward the player",on.order[1]==650 and on.order[3]==1750)
+                check("lids warn before the first blow",on.first>=Vents.WARN)
+                check("vents finish shut",on.phase=="idle")
+                local back=runVents(pg,function() return W.v(700,2630,440) end,1/60)
+                check("and turns round for a player at the near end",back.order[1]==1750 and back.order[3]==650)
+                check("the deck between lids is safe",runVents(pg,function() return W.v(925,2630,440) end,1/60).hits==0)
+                check("the deck beside a lid is safe",runVents(pg,function() return W.v(1200,3010,440) end,1/60).hits==0)
+                check("above the column is safe",runVents(pg,function(g)
+                    return W.v(1200,2630,g.phase=="purge" and 1300 or 440) end,1/60).hits==0)
+                Vents.reset(pg)
+            end
+        end
+        for _,cr in ipairs(cm.hazards.cranes) do Crane.reset(cr) end
         crane.age=5.1
-        local yardPos=cm:getDeckPoint(W.v(3850,1400,450))
+        local yardPos=cm:getDeckPoint(W.v(1300,2650,440))
         cm:tick(m5Player,yardPos,0.05,true,nil)
-        check("m5 crane enters windup on yard approach",crane.phase=="windup",crane.phase)
-        for _=1,30 do cm:tick(m5Player,yardPos,0.05,true,nil) end
-        check("m5 crane sweeps across yard",crane.phase=="sweep",crane.phase)
-        for _=1,35 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("m5 crane winds up on the quay",crane.phase=="windup",crane.phase)
+        for _=1,36 do cm:tick(m5Player,yardPos,0.05,true,nil) end
+        check("m5 crane drum swings",crane.phase=="sweep",crane.phase)
+        for _=1,80 do cm:tick(m5Player,yardPos,0.05,true,nil) end
         check("m5 crane recovers cleanly",crane.phase=="recover" or crane.phase=="idle",crane.phase)
 
         -- Deck-clearing steam purge cycles idle -> telegraph -> purge and strikes defenders.
@@ -1783,7 +1893,7 @@ do
             local age=b.eyeAge
             W.hit=function() return deck end
             step(bowFront,1)
-            check("cover pauses lock",b.eyeAge==age and #b.eyeRing==0)
+            check("cover pauses lock",b.eyeAge==age and not b.eyePath)
             step(bowFront,2)
             check("sustained cover drops lock",b.eyePhase=="idle" and not b.eyeTarget)
             W.hit=trace
@@ -1791,13 +1901,72 @@ do
             check("shot contracts iris",b.eyeRecoil and b.eyeRecoil.strength>0)
             step(bowFront,3)
             check("lens shot provokes fresh charge",b.eyePhase=="charge" and b.eyeAge<0.2)
-            step(bowFront,21)
+            step(bowFront,24)
             check("provoked eye still needs full charge",b.eyePhase=="fire")
             check("iris settles before discharge",not b.eyeRecoil)
-            W.hit=function() return deck end
-            step(bowFront,1)
+            -- Cover clips the cut at its own surface and shelters what stands behind.
+            m5Tools["Current Player Health"]=100
+            local wall=W.add(cm:getDeckPoint(b.eyeOff),W.v(600,0,-150))
+            W.hit=function() return W.copy(wall),W.v(0,0,1) end
+            step(bowFront,16)
             W.hit=trace
-            check("cover stops discharge",b.eyePhase=="idle" and #b.eyeBeam==0)
+            check("cover shelters the player from the whole cut",m5Tools["Current Player Health"]==100 and b.eyePhase=="idle")
+            check("cut leaves its heat on the cover it struck",#b.eyeScar==1 and W.len(W.add(b.eyeScar[1].pos,wall,-1))<1)
+            step(bowFront,40)
+            check("scar cools",#b.eyeScar==0)
+            F.reset(p,colStage,false)
+            b=cm.boss
+            do
+                local Eye=require("colossus_eye")
+                local from=cm:getDeckPoint(b.eyeOff)
+                local sea=cm:toWorld(W.v(0,0,-309.2)).Z
+                local stand=W.v(from.X+5000,from.Y,sea+90)
+                local function arm()
+                    F.reset(p,colStage,false)
+                    b=cm.boss
+                    m5Player.CharacterMovement.Velocity=W.v(0,500,0)
+                    m5Tools["Current Player Health"]=100
+                    b.eyeAge=12
+                    step(stand,1)
+                    step(stand,15)
+                end
+                arm()
+                check("Eye locks a line on the water",b.eyePhase=="charge" and b.eyePath and #b.eyePath.points==Eye.POINTS
+                    and math.abs(b.eyePath.points[5].pos.Z-sea)<1 and b.eyePath.points[5].water)
+                check("cut comes from behind the player's motion",b.eyePath.start.Y<stand.Y and b.eyePath.finish.Y>stand.Y)
+                local line=b.eyePath
+                local fled=W.add(stand,W.v(1500,0,0))
+                step(fled,7)
+                check("locked line never follows",b.eyePath==line)
+                step(fled,18)
+                check("backing out of the line is safe",m5Tools["Current Player Health"]==100 and #b.eyeScar>=5)
+                step(stand,1)
+                check("fresh scar burns feet",m5Tools["Current Player Health"]==100-Eye.SCAR_DAMAGE,m5Tools["Current Player Health"])
+                for _=1,6 do cm.time=cm.time+0.1 Boss.tick(cm,m5Player,W.add(stand,W.v(0,0,300)),false,0.1,nil) end
+                check("leaving the ground clears the scar",m5Tools["Current Player Health"]==100-Eye.SCAR_DAMAGE)
+                for _=1,2 do cm.time=cm.time+0.1 Boss.tick(cm,m5Player,W.add(stand,W.v(0,0,-90)),false,0.1,nil) end
+                check("boiling water burns swimmers",m5Tools["Current Player Health"]==100-2*Eye.SCAR_DAMAGE,m5Tools["Current Player Health"])
+                arm()
+                step(stand,24)
+                local lost=100-m5Tools["Current Player Health"]
+                check("standing on the line is cut once",lost>=Eye.DAMAGE and lost<=Eye.DAMAGE+3*Eye.SCAR_DAMAGE,lost)
+                arm()
+                for _=1,24 do cm.time=cm.time+0.1 Boss.tick(cm,m5Player,W.add(stand,W.v(-600,0,(from.Z-sea)*600/5000-60)),false,0.1,nil) end
+                check("swinging through the shaft still cuts",m5Tools["Current Player Health"]<=100-Eye.DAMAGE)
+                arm()
+                for _=1,24 do cm.time=cm.time+0.1 Boss.tick(cm,m5Player,W.add(stand,W.v(700,0,900)),false,0.1,nil) end
+                check("swinging clear of line and shaft is safe",m5Tools["Current Player Health"]==100)
+                arm()
+                b.eyeAge=1.6
+                cm:hit(m5Player,b.eyeActor,60,"coil",nil,nil,0.9)
+                check("heavy hit breaks the lock",b.eyePhase=="charge" and not b.eyePath and b.eyeAge<Eye.LOCK)
+                -- Bridge between the light and somebody underneath it.
+                local under={pos=W.v(from.X+5000,from.Y,sea+900),normal=W.v(0,0,1)}
+                check("deck shelters whoever is under it",not Eye.touches(p,from,nil,under,stand))
+                check("light with nothing to hit burns nothing",Eye.strike(cm,b,p,from,W.add(from,W.v(5000,0,900)))==nil)
+                F.reset(p,colStage,false)
+                b=cm.boss
+            end
             step(bowFront,16)
             step(deck,1)
             check("boarding breaks eye lock",b.eyePhase=="idle" and not b.eyeTarget)
@@ -1814,6 +1983,11 @@ do
             sl.los,sl.checkAt,sl.flakAt,sl.target=true,cm.time+5,0,W.copy(deck)
             cm:tick(m5Player,deck,0.05,true,nil)
             check("single flak fuse armed",#cm.hazards.flaks==1)
+            check("flak shell belongs to its light",cm.hazards.flaks[1].light==sl)
+            local pinned=W.copy(cm.hazards.flaks[1].target)
+            sl.los,sl.checkAt=true,cm.time+5
+            for _=1,10 do cm:tick(m5Player,W.add(deck,W.v(1500,0,0)),0.05,true,nil) end
+            check("light stays where the shell will land",W.len(W.add(sl.target,pinned,-1))<60,W.len(W.add(sl.target,pinned,-1)))
             m5Tools["Current Player Health"]=100
             cm.hazards.flaks[1].age=1.14
             cm.dismantle.broken=1
@@ -1824,14 +1998,14 @@ do
         cm.boss.eyeAge=12.0
         cm:tick(m5Player,bowFront,0.1,true,nil)
         cm:tick(m5Player,bowFront,0.1,true,nil)
-        check("boss Bow Eye enters charge telegraph with visible ground scorch ring",
-            cm.boss.eyePhase=="charge" and #cm.boss.eyeRing==12,cm.boss.eyePhase)
+        check("boss Bow Eye enters charge telegraph with its lamp hunting the ground",
+            cm.boss.eyePhase=="charge" and cm.boss.eyeTarget~=nil and cm.boss.eyeSpot~=nil,cm.boss.eyePhase)
         local hudEye=HUD.format({time=cm.time,course=colStage})
         check("boss HUD surfaces urgent Bow Eye telegraph alert",
             hudEye:find("BOW EYE CHARGING",1,true)~=nil,hudEye)
         cm:hit(m5Player,cm.boss.eyeActor,200,"coil",nil,nil,0.9)
-        check("boss shattering Bow Eye blinds fore beam, clears ring & updates stat",
-            cm.boss.eyeBlinded and cm.stats.bowEyeBlinded==true and #cm.boss.eyeRing==0)
+        check("boss shattering Bow Eye blinds fore beam, clears the line & updates stat",
+            cm.boss.eyeBlinded and cm.stats.bowEyeBlinded==true and not cm.boss.eyePath and #cm.boss.eyeScar==0)
         -- Great Bell Toll: windup -> split seams -> airborne dodge grants +35% Overdrive DMG window!
         F.reset(p,colStage,false)
         local onDeckPos=cm:getDeckPoint(W.v(3600,1000,360))

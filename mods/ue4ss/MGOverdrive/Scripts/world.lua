@@ -117,6 +117,8 @@ local dust="/Game/CustomContent/Assets/Particles/Environment/P_GroundDust"
 local vfx={
     dust=dust,
     bayMist=dust.."_Waterfall",
+    vapor=dust.."_Waterfall",
+    plume=dust.."_Wider_Lighter",
     dustWide="/Game/CustomContent/Assets/Particles/Environment/P_GroundDust_Wider",
     excavate="/Game/CustomContent/Assets/Particles/Excavation/P_Excavation",
     fallingDirt="/Game/CustomContent/Assets/Particles/Excavation/P_FallingDirt",
@@ -255,7 +257,7 @@ end
 -- These stock effects can remain registered long after a burst,
 -- especially off screen. Keep a bounded set owned by the current run.
 -- The mist ring has its own lifetime and must never borrow these slots.
-local limits={steam={36,2.1},smoke={28,5.4},dustWide={24,1.9},excavate={8,2.4},
+local limits={steam={36,2.1},vapor={30,1.6},plume={24,1.0},smoke={28,5.4},dustWide={24,1.9},excavate={8,2.4},
     sparks={36,1.25},mechDmg={14,1.15},wallBreak={10,2.4},mechBoom={10,2.6}}
 local owner,pools
 function W.scrapeBursts(m,active)
@@ -298,12 +300,18 @@ local function burst(p,key,pos,scale,rot)
         c:K2_SetWorldLocationAndRotation(pos,rot or {},false,{},true)
         local k=scale or 1
         c:SetWorldScale3D(v(k,k,k))
+        c.CustomTimeDilation=1
         c:Activate(true)
     else
         slot.comp=W.loopVfx(p,key,pos,scale,rot)
     end
     slot.untilTime=owner.time+limit[2]
     return slot.comp
+end
+-- The stock dust blooms over more than a second. Run it fast for a jet.
+function W.jet(p,key,pos,scale,rate)
+    local c=W.vfx(p,key,pos,scale)
+    if W.valid(c) then c.CustomTimeDilation=rate end
 end
 function W.vfx(p,key,pos,scale,rot)
     if owner and limits[key] and pos then return burst(p,key,pos,scale,rot) end

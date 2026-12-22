@@ -5,20 +5,22 @@
 local W=require("world")
 local L=require("colossus_loco")
 local E=require("encounters")
+local Crane=require("colossus_crane")
+local Vents=require("colossus_vents")
 local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local H={}
 
-H.ACTOR_BUDGET=38
+H.ACTOR_BUDGET=48
 H.MOVER_BUDGET=4
 
-local WARM_SEARCH={R=1.0,G=0.84,B=0.52,A=1}
-local ALERT_SEARCH={R=1.0,G=0.22,B=0.06,A=1}
+-- Cold light looks for you. Hot light (the Eye, steam, furnaces) hurts you.
+local COLD_SEARCH={R=0.80,G=0.90,B=1.0,A=1}
+H.SPOT_RADIUS=720      -- the pool on the deck is exactly the detection radius
 local PURGE_WARM={R=1.0,G=0.45,B=0.12,A=1}
 local PURGE_HOT={R=1.0,G=0.18,B=0.04,A=1}
 
 local function clamp(x,a,b) return math.max(a or 0,math.min(b or 1,x)) end
-local function ease(t) t=clamp(t) return t*t*(3-2*t) end
 local function hide(a,flag)
     if W.valid(a) and a.SetActorHiddenInGame then a:SetActorHiddenInGame(flag) end
 end
@@ -258,20 +260,8 @@ function H.build(m,p,keep,fixed)
         local tag=s==1 and "_fore" or "_aft"
         local function at(x,y,z) return v(s*x,s*y,z) end
 
-        -- 1. Giant Sweeping Crane / Dredge Arm mounted on Zone 3 crane gantry (offset clear of walkway).
-        local pivotOff=at(3850,1870,1920)
-        local pivotWp=L.localToWorld(pivotOff,hp,hr)
-        local boom=countActor(m.sweepKit and m.spawnPart("sweep",pivotWp,hr,v(1550,180,180),"rust5",true)
-            or keep(W.box(p,pivotWp,v(1550,180,180),"rust5",true,false,hr)))
-        m:registerActor(boom,"crane_arm"..tag,false)
-        local beaconOff=at(3850,1700,2560)
-        local beacon=countActor(fixed(beaconOff,v(140,140,140),"beacon"))
-        hide(beacon,true)
-        hz.cranes[#hz.cranes+1]={
-            id="crane"..tag,side=s,pivotOff=pivotOff,radius=1550,
-            actor=boom,beacon=beacon,phase="idle",age=s==1 and 0 or 2.5,
-            angle=1.08,hitPlayer=false,
-        }
+        -- 1. Quay crane and its drum (colossus_crane.lua).
+        hz.cranes[#hz.cranes+1]=Crane.build(m,p,s,tag,keep,fixed,countActor)
 
         -- 2. Suspended Fortress Cargo Pod + Shootable Retaining Pin + Crackable Hull Armor Plate.
         -- The aft Crown stair crosses this bay at Z=1410. Hang the
@@ -326,28 +316,27 @@ function H.build(m,p,keep,fixed)
         pinInfo.obj=cargo
         hz.cargos[#hz.cargos+1]=cargo
 
-        -- 3. Deck-Clearing Steam Purge Grate on outer dorsal quay flank (clear of main M4 lane).
-        local purgeOff=at(1600,2650,362)
-        local grate=countActor(fixed(purgeOff,v(620,320,40),"stripes","purge_grate"..tag))
-        local glow=countActor(fixed(at(1600,2650,390),v(540,240,14),"beacon"))
-        hide(glow,true)
-        hz.purges[#hz.purges+1]={
-            id="purge"..tag,side=s,off=purgeOff,grate=grate,glow=glow,
-            phase="idle",age=s==1 and 1.5 or 6.5,vfxAt=0,burnAt=0,
-        }
+        -- 3. Steam duct and its three deck lids (colossus_vents.lua).
+        hz.purges[#hz.purges+1]=Vents.build(m,p,s,tag,keep,fixed,countActor)
 
         -- 4. Colossal Volumetric Searchlight (real SpotLight + translucent godray shaft),
         --    seated flush high on each Zone 4 switchback tower inner iron pier (x=+-3000, y=+-2160, z=7200).
         local hubOff=at(3000,2160,7200)
         local hubWp=L.localToWorld(hubOff,hp,hr)
-        local spot=countActor(keep(W.spot(p,hubWp,hr,WARM_SEARCH,14000,42000,16,6)))
+        local spot=countActor(keep(W.spot(p,hubWp,hr,COLD_SEARCH,26000,16000,16,6)))
         if W.valid(spot) and spot.SpotLightComponent and spot.SpotLightComponent.SetVolumetricScatteringIntensity then
-            pcall(spot.SpotLightComponent.SetVolumetricScatteringIntensity,spot.SpotLightComponent,4.2)
+            pcall(spot.SpotLightComponent.SetVolumetricScatteringIntensity,spot.SpotLightComponent,1.4)
+        end
+        if W.valid(spot) and spot.SpotLightComponent and spot.SpotLightComponent.SetIntensityUnits then
+            spot.SpotLightComponent:SetIntensityUnits(1) -- candelas
+            spot.SpotLightComponent:SetCastShadows(true) -- a dark patch is a real hiding place
         end
         local hood=countActor(fixed(hubOff,v(260,260,220),"metalBlack"))
+        local shell=hood and hood.StaticMeshComponent
+        if W.valid(shell) and shell.SetCastShadow then shell:SetCastShadow(false) end
         hz.searchlights[#hz.searchlights+1]={
             id="search"..tag,side=s,hubOff=hubOff,light=spot,hood=hood,
-            beam={},target=L.localToWorld(at(3800,400,400),hp,hr),
+            target=L.localToWorld(at(3800,400,400),hp,hr),
             los=false,spotted=false,checkAt=0,flakAt=6.0+(s==1 and 0 or 3.0),
         }
 
@@ -376,18 +365,7 @@ function H.move(m,hp,hr,teleport,place)
     if not hz then return 0 end
     local moved=0
     for _,cr in ipairs(hz.cranes) do
-        local piv=L.localToWorld(cr.pivotOff,hp,hr)
-        -- Arms are mirrored about the vessel, including the swept tip.
-        local angle=cr.angle+(cr.side<0 and math.pi or 0)
-        local localYaw=math.deg(angle)
-        local localRot={Pitch=0,Yaw=localYaw,Roll=0}
-        local worldRot=L.composeRot(hr,localRot)
-        local tipOff=add(cr.pivotOff,v(math.cos(angle)*cr.radius*0.5,math.sin(angle)*cr.radius*0.5,0))
-        local centerWp=L.localToWorld(tipOff,hp,hr)
-        cr.pivotWorld=piv
-        cr.tipWorld=L.localToWorld(add(cr.pivotOff,v(math.cos(angle)*cr.radius,math.sin(angle)*cr.radius,0)),hp,hr)
-        place(cr.actor,centerWp,worldRot,teleport)
-        moved=moved+1
+        moved=moved+Crane.move(cr,hp,hr,teleport,place)
     end
     for _,sl in ipairs(hz.searchlights) do
         local hub=L.localToWorld(sl.hubOff,hp,hr)
@@ -408,32 +386,19 @@ function H.reset(m)
     hz.sternAt=0.35
     hz.emberAt=0
     for _,f in ipairs(hz.flaks) do
-        W.destroy(f.beam and f.beam.rope)
     end
     hz.flaks={}
     for _,cr in ipairs(hz.cranes) do
-        cr.phase="idle"
-        cr.age=cr.side==1 and 0 or 2.5
-        cr.angle=1.08
-        cr.brakeAt=nil
-        cr.level=nil
-        cr.hitPlayer=false
-        hide(cr.beacon,true)
+        Crane.reset(cr)
     end
     for _,sl in ipairs(hz.searchlights) do
         sl.los=false
         sl.spotted=false
         sl.checkAt=0
         sl.flakAt=6.0+(sl.side==1 and 0 or 3.0)
-        W.destroy(sl.beam and sl.beam.rope)
-        if sl.beam then sl.beam.rope=nil end
     end
     for _,pg in ipairs(hz.purges) do
-        pg.phase="idle"
-        pg.age=pg.side==1 and 1.5 or 6.5
-        pg.vfxAt=0
-        pg.burnAt=0
-        hide(pg.glow,true)
+        Vents.reset(pg)
     end
     for _,cg in ipairs(hz.cargos) do
         cg.dropped=false
@@ -484,88 +449,23 @@ function H.clear(m)
     local hz=m.hazards
     if not hz then return end
     for _,sl in ipairs(hz.searchlights) do
-        W.destroy(sl.beam and sl.beam.rope)
-        if sl.beam then sl.beam.rope=nil end
     end
     for _,f in ipairs(hz.flaks) do
-        W.destroy(f.beam and f.beam.rope)
     end
     hz.flaks={}
     m.hazards=nil
 end
 
+local function claim(m,kind,source)
+    return require("colossus_boss").claim(m,kind,source)
+end
+
 local function tickCranes(m,p,pos,q,dt)
-    local hz=m.hazards
     local dm=m.dismantle
     local driveDown=dm and dm.byId and dm.byId.drive and dm.byId.drive.destroyed
-    local craneRate=(driveDown and 0.65 or 1.0)*(dm and dm.crownExposed and 1.25 or 1.0)
-    for _,cr in ipairs(hz.cranes) do
-        cr.age=cr.age+dt*craneRate
-        local near=q and math.abs(q.X-cr.pivotOff.X)<3200 and math.abs(q.Y-cr.pivotOff.Y)<3200 and q.Z>-200 and q.Z<3200
-        if cr.phase=="idle" then
-            local rest=1.08+0.09*math.sin(m.time*0.7+cr.side)
-            if cr.brakeAt then
-                local u=ease((m.time-cr.brakeAt)/1.45)
-                cr.angle=cr.brakeAngle+(rest-cr.brakeAngle)*u
-                if u>=1 then cr.brakeAt=nil end
-            else
-                cr.angle=rest
-            end
-            if cr.age>=5.0 and near and require("colossus_boss").claim(m,"crane",cr) then
-                cr.takeup=cr.angle
-                cr.phase="windup"
-                cr.age=0
-                cr.hitPlayer=false
-                W.fxAt(p,"gear",cr.pivotWorld or m:getDeckPoint(cr.pivotOff),0.72,0.75,"crane_gear_"..cr.id)
-                W.fxAt(p,"horn",cr.pivotWorld or m:getDeckPoint(cr.pivotOff),0.92,0.58,"crane_horn_"..cr.id)
-            end
-        elseif cr.phase=="windup" then
-            local u=ease(cr.age/1.25)
-            -- Take up the drive, catch at the stop, then let go.
-            local start=cr.takeup or 1.08
-            cr.angle=start+(.47-start)*u-.045*math.sin(math.pi*u)
-            if cr.age>=1.25 then
-                cr.phase="sweep"
-                cr.age=0
-                W.fxAt(p,"air",cr.pivotWorld or m:getDeckPoint(cr.pivotOff),0.52,0.85,"crane_go_"..cr.id)
-            end
-        elseif cr.phase=="sweep" then
-            local u=ease(cr.age/1.45)
-            cr.angle=.47+2.12*u
-            local piv=cr.pivotWorld or m:getDeckPoint(cr.pivotOff)
-            local tip=cr.tipWorld or piv
-            for _,frac in ipairs({0.55,0.80,1.0}) do
-                local pt=add(piv,add(tip,piv,-1),frac)
-                if pos and not cr.hitPlayer and len(add(pos,pt,-1))<260 then
-                    cr.hitPlayer=true
-                    local away=unit(add(pos,piv,-1))
-                    hurtPlayer(p,m,pos,pt,26,add(v(0,0,520),away,1180),1)
-                    W.fxAt(p,"impactLarge",pt,0.95,0.78,"crane_hit_"..cr.id)
-                end
-                H.strikeDefenders(p,m,pt,310,280,210,1300,"crane")
-            end
-            if cr.age>=1.45 then
-                W.fxAt(p,"gear",tip,0.62,0.47,"crane_brake_"..cr.id)
-                W.vfx(p,"sparks",piv,1.15)
-                cr.phase="recover"
-                cr.age=0
-            end
-        elseif cr.phase=="recover" then
-            local u=ease((cr.age-.28)/1.72)
-            local idle=1.08+0.09*math.sin(m.time*.7+cr.side)
-            cr.angle=2.59*(1-u)+idle*u+.106*math.sin(cr.age*12)*math.exp(-cr.age*4)
-            if cr.age>=2.0 then
-                cr.phase="idle"
-                cr.age=0
-            end
-        end
-        if m.showSweep then
-            local level=cr.phase=="windup" and math.min(3,1+math.floor(cr.age/.42))
-                or cr.phase=="sweep" and 3 or 0
-            m:showSweep(cr,level)
-        end
-        local flash=(cr.phase=="windup" and (cr.age%0.24<0.14)) or cr.phase=="sweep"
-        hide(cr.beacon,not flash)
+    local rate=(driveDown and 0.65 or 1.0)*(dm and dm.crownExposed and 1.25 or 1.0)
+    for _,cr in ipairs(m.hazards.cranes) do
+        Crane.tick(m,p,cr,pos,q,dt*rate,claim,hurtPlayer,H)
     end
 end
 
@@ -580,8 +480,6 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
         if trackDown and sl.side==1 then
             sl.los=false
             sl.spotted=false
-            W.destroy(sl.beam and sl.beam.rope)
-            if sl.beam then sl.beam.rope=nil end
             if W.valid(sl.light) and sl.light.SpotLightComponent and sl.light.SpotLightComponent.SetIntensity then
                 sl.light.SpotLightComponent:SetIntensity(0)
             end
@@ -592,32 +490,41 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
                 local d=len(add(pos,hub,-1))
                 sl.los=d<24000 and not W.hit(p,hub,pos)
             end
+            -- A shell in the air pins the light to where it will land.
+            local held
+            for _,f in ipairs(hz.flaks) do if f.light==sl then held=f end end
             local desired
-            if sl.los and pos then
+            if held then
+                desired=held.target
+            elseif sl.los and pos then
                 desired=pos
             else
                 local sweepRate=(overclock and 0.85 or 0.55)*(trackDown and 0.65 or 1.0)
                 local sweep=m.time*sweepRate+sl.side*1.5
                 desired=L.localToWorld(v(sl.side*(3200+math.sin(sweep)*2200),sl.side*(600+math.cos(sweep*0.7)*1800),450),hp,hr)
             end
-            local blend=1-math.exp(-dt*(sl.los and (overclock and 3.2 or 2.4) or 1.2))
+            local blend=1-math.exp(-dt*(held and 14 or sl.los and (overclock and 3.2 or 2.4) or 1.2))
             sl.target=sl.target and add(sl.target,add(desired,sl.target,-1),blend) or desired
             local wasSpotted=sl.spotted
-            sl.spotted=sl.los and pos~=nil and len(add(pos,sl.target,-1))<720
+            sl.spotted=sl.los and pos~=nil and len(add(pos,sl.target,-1))<H.SPOT_RADIUS
             if sl.spotted then anySpotted=true end
             if sl.spotted and not wasSpotted then
                 W.fxAt(p,"mechTrack",hub,1.05,0.58,"col_search_"..sl.id)
             end
             if W.valid(sl.light) and sl.light.SpotLightComponent then
-                if sl.light.SpotLightComponent.SetIntensity then
-                    sl.light.SpotLightComponent:SetIntensity(overclock and 52000 or 42000)
-                end
-                if sl.light.SpotLightComponent.SetLightColor then
-                    sl.light.SpotLightComponent:SetLightColor(sl.spotted and ALERT_SEARCH or WARM_SEARCH,false)
+                local c=sl.light.SpotLightComponent
+                local reach=len(add(sl.target,hub,-1))
+                -- Same brightness on the deck at any range. A held pool burns
+                -- brighter as the shell comes down.
+                local lux=held and 5+11*(held.age/held.fuse)^2
+                    or sl.spotted and 5 or (overclock and 3.5 or 2.5)
+                if c.SetIntensity then c:SetIntensity(lux*(reach/100)^2) end
+                if c.SetOuterConeAngle then
+                    local cone=math.deg(math.atan(H.SPOT_RADIUS/math.max(reach,H.SPOT_RADIUS)))
+                    c:SetOuterConeAngle(cone)
+                    c:SetInnerConeAngle(cone*0.8)
                 end
             end
-            -- Subtle volumetric godray shaft (MI_FakeGodray_01), never blinding white.
-            W.line(p,sl.beam,hub,sl.target,sl.spotted and 24 or 16,"godray")
             -- Overhead flak barrage when spotlight holds lock.
             if sl.spotted and pos and m.time>=sl.flakAt and require("colossus_boss").claim(m,"flak",sl) then
                 local cd=(overclock and 3.1 or 4.8)*(trackDown and 1.45 or 1.0)
@@ -626,7 +533,7 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
                 W.fxAt(p,"alarm",hub,0.88,0.62,"flak_warn_"..sl.id)
                 W.fxAt(p,"missileFire",hub,0.75,0.65,"flak_fire_"..sl.id)
                 hz.flaks[#hz.flaks+1]={
-                    hub=hub,target=aim,fuse=overclock and 0.95 or 1.15,age=0,beam={},
+                    hub=hub,target=aim,fuse=overclock and 0.95 or 1.15,age=0,light=sl,
                 }
             end
         end
@@ -636,10 +543,7 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
     for i=#hz.flaks,1,-1 do
         local f=hz.flaks[i]
         f.age=f.age+dt
-        if f.age<f.fuse then
-            W.line(p,f.beam,f.hub,f.target,f.age>f.fuse-0.25 and 4.0 or 1.8,"beacon")
-        else
-            W.destroy(f.beam and f.beam.rope)
+        if f.age>=f.fuse then
             W.vfx(p,"mechBoom",f.target,1.8)
             W.vfx(p,"sparks",f.target,1.5)
             W.fxAt(p,"distantCannon",f.target,0.85,0.88,"flak_cannon")
@@ -663,67 +567,10 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
 end
 
 local function tickPurges(m,p,pos,q,dt)
-    local hz=m.hazards
     local dm=m.dismantle
     local coolDown=dm and dm.byId and dm.byId.cooling and dm.byId.cooling.destroyed
-    for _,pg in ipairs(hz.purges) do
-        if coolDown and pg.side==1 then
-            pg.phase="ruptured"
-            hide(pg.glow,true)
-            if m.time>=(pg.vfxAt or 0) then
-                pg.vfxAt=m.time+1.5
-                W.vfx(p,"steam",add(m:getDeckPoint(pg.off),v(0,0,80)),1.4)
-            end
-        else
-            pg.age=pg.age+dt
-            local wp=m:getDeckPoint(pg.off)
-            if pg.phase=="idle" then
-                hide(pg.glow,true)
-                if pg.age>=7.5 and q and len(add(q,pg.off,-1))<2800
-                    and require("colossus_boss").claim(m,"steam",pg) then
-                    pg.phase="telegraph"
-                    pg.age=0
-                    W.fxAt(p,"hiss",wp,0.68,0.72,"purge_warn_"..pg.id)
-                    W.fxAt(p,"steamValve",wp,0.82,0.64,"purge_valve_"..pg.id)
-                    W.fxAt(p,"horn",wp,1.15,0.48,"purge_horn_"..pg.id)
-                end
-            elseif pg.phase=="telegraph" then
-                hide(pg.glow,pg.age%0.28>0.16)
-                if m.time>=(pg.vfxAt or 0) then
-                    pg.vfxAt=m.time+0.38
-                    W.vfx(p,"steam",add(wp,v(0,0,60)),1.15)
-                end
-                if pg.age>=2.0 then
-                    pg.phase="purge"
-                    pg.age=0
-                    W.fxAt(p,"blast",wp,0.72,0.78,"purge_go_"..pg.id)
-                    W.fxAt(p,"hiss",wp,0.58,0.80,"purge_hiss_"..pg.id)
-                end
-            elseif pg.phase=="purge" then
-                hide(pg.glow,false)
-                if m.time>=(pg.vfxAt or 0) then
-                    pg.vfxAt=m.time+0.24
-                    W.vfx(p,"steam",add(wp,v(0,0,160)),2.6)
-                    W.vfx(p,"steam",add(wp,v(0,0,520)),2.2)
-                end
-                if m.time>=(pg.burnAt or 0) then
-                    pg.burnAt=m.time+0.35
-                    H.strikeDefenders(p,m,add(wp,v(0,0,220)),620,680,120,980,"steam_purge")
-                    if q then
-                        local d=add(q,pg.off,-1)
-                        if math.abs(d.X)<440 and math.abs(d.Y)<360 and d.Z>-60 and d.Z<780 then
-                            local away=unit(add(pos,wp,-1))
-                            hurtPlayer(p,m,pos,wp,14,add(v(0,0,680),away,640),1)
-                        end
-                    end
-                end
-                if pg.age>=2.2 then
-                    pg.phase="idle"
-                    pg.age=0
-                    hide(pg.glow,true)
-                end
-            end
-        end
+    for _,pg in ipairs(m.hazards.purges) do
+        Vents.tick(m,p,pg,pos,q,dt,coolDown and pg.side==1,claim,hurtPlayer,H)
     end
 end
 
@@ -861,20 +708,8 @@ end
 function H.cancelAttacks(m)
     local hz=m.hazards
     if not hz then return end
-    for _,cr in ipairs(hz.cranes) do
-        if cr.phase=="windup" or cr.phase=="sweep" then
-            cr.brakeAt,cr.brakeAngle=m.time,cr.angle
-            if m.showSweep then m:showSweep(cr,0) end
-            cr.phase,cr.age="idle",0
-            hide(cr.beacon,true)
-        end
-    end
-    for _,pg in ipairs(hz.purges) do
-        if pg.phase=="telegraph" or pg.phase=="purge" then
-            pg.phase,pg.age="idle",0
-            hide(pg.glow,true)
-        end
-    end
+    for _,cr in ipairs(hz.cranes) do Crane.cancel(cr) end
+    for _,pg in ipairs(hz.purges) do Vents.cancel(pg) end
     for i=#hz.flaks,1,-1 do
         W.destroy(hz.flaks[i].beam and hz.flaks[i].beam.rope)
         table.remove(hz.flaks,i)
@@ -888,8 +723,6 @@ function H.tick(m,p,pos,dt,runState)
         -- Shut off searchlight beams & flak lines cleanly during Great Collapse.
         for _,sl in ipairs(hz.searchlights or {}) do
             sl.spotted=false
-            W.destroy(sl.beam and sl.beam.rope)
-            if sl.beam then sl.beam.rope=nil end
             if W.valid(sl.light) and sl.light.SpotLightComponent and sl.light.SpotLightComponent.SetIntensity then
                 sl.light.SpotLightComponent:SetIntensity(0)
             end

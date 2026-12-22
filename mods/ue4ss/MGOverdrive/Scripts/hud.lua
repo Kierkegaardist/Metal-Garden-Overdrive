@@ -27,7 +27,8 @@ local function colossusObjective(m,dm)
         if b.bellPhase=="windup" then
             return "!! KEEL BELL TOLL INCOMING — JUMP OR GRAPPLE AIRBORNE !!"
         elseif b.eyePhase=="charge" then
-            return "!! BOW EYE CHARGING — DODGE BEAM OR SHOOT THE LENS !!"
+            return b.eyePath and "!! BOW EYE LOCKED — CROSS THE STEAM OR SWING OVER IT !!"
+                or "!! BOW EYE CHARGING — SHOOT THE LENS OR BREAK ITS SIGHT !!"
         end
     end
     local odTag=(b and (m.time or 0)<(b.overdriveUntil or 0)) and " [OVERDRIVE +35%]" or ""

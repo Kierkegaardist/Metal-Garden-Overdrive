@@ -1,8 +1,8 @@
 -- Overdrive: The Colossus — Living Boss Director & Interactive Body Mechanics.
 -- Turns the 200 m walking shipyard into an active, escalating 4-Act boss fight with
 -- unmistakable 3D diegetic visual tells (readable even with HUD hidden):
---   1. Bow Harbor Eye: glowing furnace iris + intensifying charge orb/light + sweeping laser & ground scorch ring (shoot out to blind + smoking shattered socket).
---   2. Great Bell Toll: keel bell golden flare + closing deck seams (jump/grapple airborne -> Overdrive weapon light).
+--   1. Bow Harbor Eye (colossus_eye.lua): a lamp that focuses, boils a line across the route, then cuts it.
+--   2. Great Bell Toll: deck plates lift on their hinges for two beats, then slam (jump/grapple airborne -> Overdrive weapon light).
 --   3. Stern Exhaust Turbine Jetwash: live 35 m wind tunnel catapult with continuous billowing 3-fan exhaust plumes & warm turbine glow.
 --   4. Swinging Bow Clamshell Grab: glowing lantern & beacon ring on the swinging 42 m bow grapple mount (0 extra moving roots).
 --   5. Kinetic Slingshot Boosts & Overheat Rage escalation across Acts I-IV.
@@ -10,18 +10,15 @@ local W=require("world")
 local L=require("colossus_loco")
 local Hazards=require("colossus_hazards")
 local Warden=require("colossus_warden")
+local Eye=require("colossus_eye")
 local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local Boss={}
 
--- Prow pivot + sounder axis + 227 cm along the downward optical axis.
-Boss.BOW_EYE_OFF=v(10285,0,-727)
-Boss.BOW_EYE_HP=160
-Boss.ACTOR_BUDGET=8
+Boss.BOW_EYE_OFF=Eye.OFF
+Boss.BOW_EYE_HP=Eye.HP
+Boss.ACTOR_BUDGET=9
 
-local EYE_IDLE_COL={R=1.0,G=0.45,B=0.08,A=1}
-local EYE_CHARGE_COL={R=1.0,G=0.68,B=0.18,A=1}
-local EYE_FIRE_COL={R=1.0,G=0.90,B=0.45,A=1}
 local BELL_WARN_COL={R=1.0,G=0.62,B=0.12,A=1}
 local BELL_TOLL_COL={R=1.0,G=0.92,B=0.48,A=1}
 local GRAB_BEACON_COL={R=1.0,G=0.72,B=0.20,A=1}
@@ -39,27 +36,6 @@ local function setLight(a,intensity,color)
     if not W.valid(c) then return end
     if c.SetIntensity then pcall(c.SetIntensity,c,intensity) end
     if color and c.SetLightColor then pcall(c.SetLightColor,c,color,false) end
-end
-local function setScale(a,sc)
-    if W.valid(a) and a.SetActorScale3D then a:SetActorScale3D(sc) end
-end
--- Keep the interior clear when the player is standing inside the burn radius.
-local function setEyeRim(p,slot,target,width)
-    local radius=480
-    for i=1,12 do
-        local a=i*math.pi/6
-        local pos=add(target,v(radius*math.cos(a),radius*math.sin(a),-60))
-        local rot={Yaw=90+i*30,Pitch=0,Roll=0}
-        local size=v(184,width,width)
-        local part=slot[i]
-        if not W.valid(part) then
-            part=W.box(p,pos,size,"amber",false,false,rot)
-            slot[i]=part
-        elseif part.K2_SetActorLocationAndRotation then
-            part:K2_SetActorLocationAndRotation(pos,rot,false,{},true)
-            setScale(part,v(1.84,width/100,width/100))
-        end
-    end
 end
 local function clearSlot(slot)
     if not slot then return end
@@ -88,21 +64,11 @@ function Boss.build(m,p,fixed,linked,keep)
     local hp,hr=m:getHullFrame()
     local b={
         act=1,
-        -- 1. Bow Harbor Eye weakpoint (aligned with sculpted prow lens; glowing iris + charge light).
-        eyeOff=Boss.BOW_EYE_OFF,
-        eyeHp=Boss.BOW_EYE_HP,
-        eyeMaxHp=Boss.BOW_EYE_HP,
+        -- 1. Bow Harbor Eye state is seeded by Eye.build.
         eyeBlinded=false,
         eyePhase="idle",
         eyeAge=0,
         eyeCooldown=1.25,
-        eyeTarget=nil,
-        eyeBeam={},
-        eyeAura={},
-        eyeRing={},
-        eyeBurnAt=0,
-        eyeSmokeAt=0,
-        eyeGlintAt=0,
         -- 2. Great Bell Toll deck-wide shockwave attack & contracting floor warning ring.
         bellPhase="idle",
         bellAge=0,
@@ -128,34 +94,7 @@ function Boss.build(m,p,fixed,linked,keep)
         if W.valid(a) then b.actorCount=b.actorCount+1 end
         return a
     end
-    -- Hidden targetable weakpoint seated directly at the glowing Bow Harbor Lens (0 movers).
-    local eyeActor=fixed(Boss.BOW_EYE_OFF,v(360,520,520),"iron","bow_eye",nil,true)
-    if W.valid(eyeActor) then
-        hide(eyeActor,true)
-        local eInfo=m.tracked[eyeActor:GetAddress()]
-        if eInfo then
-            eInfo.hp=Boss.BOW_EYE_HP
-            eInfo.maxHp=Boss.BOW_EYE_HP
-            eInfo.kind="bow_eye"
-            eInfo.obj=b
-            b.eyeInfo=eInfo
-        end
-        b.eyeActor=eyeActor
-        b.actorCount=b.actorCount+1
-    end
-    -- Visible diegetic Bow Eye furnace iris orb + dedicated furnace light (attached to hullRoot, 0 movers).
-    local eyeOrbOff=add(Boss.BOW_EYE_OFF,v(-200,0,66))
-    local eyeOrb=fixed(eyeOrbOff,v(130,130,130),"beacon",nil,nil,true)
-    if W.valid(eyeOrb) then
-        b.eyeOrb=eyeOrb
-        b.actorCount=b.actorCount+1
-    end
-    local eyeLightWp=L.localToWorld(add(Boss.BOW_EYE_OFF,v(115,0,-38)),hp,hr)
-    local eyeLight=track(W.lamp(p,eyeLightWp,EYE_IDLE_COL,7200,22000))
-    if W.valid(eyeLight) and m.hullRoot and eyeLight.K2_AttachToActor then
-        eyeLight:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
-    end
-    b.eyeLight=eyeLight
+    Eye.build(m,p,b,fixed,track)
 
     -- Keel Great Bell resonance flare light (attached to hullRoot at keel bell hinge, 0 movers).
     local bellOff=v(0,0,-2900)
@@ -203,43 +142,17 @@ end
 function Boss.reset(m)
     local b=m and m.boss
     if not b then return end
-    local hpScale=(m.config and m.config.hpScale) or 1.0
     b.act=1
-    b.eyeMaxHp=math.floor(Boss.BOW_EYE_HP*hpScale+0.5)
-    b.eyeHp=b.eyeMaxHp
-    b.eyeBlinded=false
-    b.eyePhase="idle"
-    b.eyeAge=0
-    b.eyeCooldown=1.25
     b.lastBroken=0
     b.recoverUntil=0
     b.threat=nil
     b.waiting={}
     b.beat=0
-    b.eyeLost=nil
-    b.eyeRecoil=nil
-    b.eyeFxAt=nil
-    b.eyeTarget=nil
-    b.eyeBurnAt=0
-    b.eyeSmokeAt=0
-    b.eyeGlintAt=0
-    clearSlot(b.eyeBeam)
-    clearSlot(b.eyeAura)
-    clearSlot(b.eyeRing)
+    Eye.reset(m,b)
     clearSlot(b.bellSeams)
     clearSlot(b.bellLips)
     b.bellBlastAge=nil
     b.bellFoot=nil
-    if b.eyeInfo then
-        b.eyeInfo.hp=b.eyeMaxHp
-        b.eyeInfo.maxHp=b.eyeMaxHp
-    end
-    if W.valid(b.eyeActor) then enableCol(b.eyeActor,true) end
-    if W.valid(b.eyeOrb) then
-        hide(b.eyeOrb,false)
-        setScale(b.eyeOrb,v(1.3,1.3,1.3))
-    end
-    setLight(b.eyeLight,22000,EYE_IDLE_COL)
     setLight(b.bellLight,0,BELL_WARN_COL)
     setLight(b.sternLight,26000,STERN_GLOW_COL)
     b.bellPhase="idle"
@@ -260,9 +173,7 @@ end
 function Boss.clear(m)
     local b=m and m.boss
     if not b then return end
-    clearSlot(b.eyeBeam)
-    clearSlot(b.eyeAura)
-    clearSlot(b.eyeRing)
+    Eye.clear(b)
     clearSlot(b.bellSeams)
     clearSlot(b.bellLips)
     m.boss=nil
@@ -276,67 +187,8 @@ function Boss.overdriveMultiplier(m)
     return 1.0
 end
 
--- Shooting the glowing Bow Harbor Eye: damages & permanently blinds the Colossus's fore furnace beam!
 function Boss.hitBowEye(p,m,part,damage,weapon,point,charge)
-    local b=m and m.boss
-    if not b or b.eyeBlinded then return false end
-    local coilPiercing=weapon=="coil" and (charge or 0)>=0.45
-    local mult=coilPiercing and 1.5 or 1.0
-    b.eyeHp=math.max(0,b.eyeHp-damage*mult)
-    if b.eyeInfo then b.eyeInfo.hp=b.eyeHp end
-    local wp=point or m:getDeckPoint(b.eyeOff)
-    local now=m.time or 0
-    if now>=(b.eyeFxAt or 0) then
-        b.eyeFxAt=now+0.065
-        W.vfx(p,"sparks",wp,1.5)
-        W.vfx(p,"mechDmg",wp,1.1)
-        W.fxAt(p,"mechDamage",wp,0.85,0.85,"bow_eye_hit")
-    end
-    if m.feedbackHit then m:feedbackHit(p,wp,"BOW HARBOR EYE",b.eyeHp,b.eyeMaxHp,coilPiercing or b.eyeHp<=0) end
-    if b.eyeHp<=0 then
-        b.eyeBlinded=true
-        b.eyeRecoil=nil
-        b.eyeTarget=nil
-        b.eyeLost=nil
-        b.eyePhase="blinded"
-        clearSlot(b.eyeBeam)
-        clearSlot(b.eyeAura)
-        clearSlot(b.eyeRing)
-        if b.eyeInfo then b.eyeInfo.revision=(b.eyeInfo.revision or 0)+1 end
-        enableCol(b.eyeActor,false)
-        hide(b.eyeOrb,true)
-        setLight(b.eyeLight,0,EYE_IDLE_COL)
-        W.vfx(p,"megaBoom",wp,2.8)
-        W.vfx(p,"wallBreak",wp,2.2)
-        W.vfx(p,"smoke",wp,2.6)
-        W.fxAt(p,"explosion",wp,0.58,1.0,"bow_eye_boom")
-        W.fxAt(p,"foghorn2",wp,0.55,1.0,"bow_eye_shriek")
-        W.fxAt(p,"stoneShake",wp,0.68,0.90,"bow_eye_shake")
-        L.stagger(m.loco,3.5,-3.6,3.2)
-        if m.stats then m.stats.bowEyeBlinded=true end
-        if m.rewardSiphon then m:rewardSiphon(p,25,"bow_eye") end
-        if m.announce then m:announce("BOW HARBOR EYE SHATTERED — FORE BEAM BLINDED!",4.2) end
-        print("[Colossus] BOW HARBOR EYE shattered via ",weapon or "weapon","\n")
-    else
-        -- Group pellets into one mechanical recoil. The aiming rim and
-        -- collision stay fixed to the optical axis throughout the blink.
-        local hit=b.eyeRecoil
-        if not hit or now-hit.at>=0.065 then
-            hit={at=now,strength=0}
-            b.eyeRecoil=hit
-        end
-        hit.strength=math.min(1,hit.strength+math.max(0.28,damage*mult/80))
-        -- A shot wakes the lens without skipping the charge.
-        if b.eyePhase=="idle" and (m.time or 0)>=(b.recoverUntil or 0) then
-            b.eyeCooldown=math.min(b.eyeCooldown,b.eyeAge+0.25)
-        end
-        -- Interruption flinch if hit hard while charging
-        if b.eyePhase=="charge" and damage*mult>=80 then
-            b.eyeAge=math.max(0,b.eyeAge-0.6)
-            L.stagger(m.loco,0.7,-0.6,0.6)
-        end
-    end
-    return coilPiercing
+    return Eye.hit(p,m,damage,weapon,point,charge)
 end
 
 -- Update 4-Act Boss Escalation state.
@@ -355,183 +207,43 @@ local function updateAct(m,b,onHull)
     end
 end
 
-local function releaseEye(b,cooldown)
-    b.eyePhase="idle"
-    b.eyeAge=0
-    b.eyeCooldown=cooldown
-    b.eyeTarget=nil
-    b.eyeLost=nil
-    clearSlot(b.eyeBeam)
-    clearSlot(b.eyeAura)
-    clearSlot(b.eyeRing)
-    setLight(b.eyeLight,22000,EYE_IDLE_COL)
-    if W.valid(b.eyeOrb) then setScale(b.eyeOrb,v(1.25,1.25,1.25)) end
-end
-
-local function iris(m,b,intensity,color,scale)
-    local hit=b.eyeRecoil
-    if hit then
-        local t=(m.time or 0)-hit.at
-        if t<0 or t>=0.52 then
-            b.eyeRecoil=nil
-        else
-            local flash=math.max(0,1-t/0.07)*hit.strength
-            local close=math.sin(t*math.pi/0.26)*math.exp(-5*t)*hit.strength
-            scale=scale*(1-0.8*close)
-            intensity=intensity*(1-1.08*close)+65000*flash
-        end
-    end
-    setLight(b.eyeLight,intensity,color)
-    if W.valid(b.eyeOrb) then setScale(b.eyeOrb,v(scale,scale,scale)) end
-end
-
--- 1. Bow Harbor Eye sweeping furnace beam when player is in front of the prow.
-local function tickBowEye(m,b,p,pos,q,dt,runState)
-    local eyeWp=m:getDeckPoint(b.eyeOff)
-    if b.eyeBlinded then
-        clearSlot(b.eyeBeam)
-        clearSlot(b.eyeAura)
-        clearSlot(b.eyeRing)
-        -- Persistent smoking/sparking shattered eye socket so the blinded state reads from 150 m away.
-        if (m.time or 0)>=(b.eyeSmokeAt or 0) then
-            b.eyeSmokeAt=(m.time or 0)+1.35
-            if not pos or len(add(pos,eyeWp,-1))<26000 then
-                W.vfx(p,"smoke",eyeWp,2.0)
-                W.vfx(p,"sparks",eyeWp,1.2)
-            end
-        end
-        return
-    end
-    local inFront=false
-    if pos and q then
-        local dist=len(add(pos,eyeWp,-1))
-        inFront=q.X>8500 and b.bellPhase=="idle" and not b.bellBlastAge and dist>900 and dist<22000 and math.abs(q.Y)<12500
-    end
-    -- Brief occlusion pauses the charge. Discharge cuts out immediately.
-    if b.eyePhase=="charge" or b.eyePhase=="fire" then
-        if not inFront or W.hit(p,eyeWp,pos,b.eyeActor) then
-            b.eyeLost=(b.eyeLost or 0)+dt
-            if not inFront or b.eyePhase=="fire" or b.eyeLost>=0.25 then
-                if b.eyePhase=="charge" then b.threat=nil end
-                releaseEye(b,1.5)
-            else
-                clearSlot(b.eyeBeam)
-                clearSlot(b.eyeRing)
-            end
-            return
-        end
-        b.eyeLost=nil
-    end
-    if b.eyePhase=="idle" then
-        clearSlot(b.eyeBeam)
-        clearSlot(b.eyeAura)
-        clearSlot(b.eyeRing)
-        -- Steady breathing furnace iris pulse + occasional glint when player is in front of prow.
-        local pulse=0.82+0.28*math.sin((m.time or 0)*2.4)
-        iris(m,b,22000*pulse,EYE_IDLE_COL,1.25+0.20*math.sin((m.time or 0)*2.4))
-        if inFront and (m.time or 0)>=(b.eyeGlintAt or 0) then
-            b.eyeGlintAt=(m.time or 0)+2.2
-            W.vfx(p,"sparks",eyeWp,1.0)
-        end
-        b.eyeAge=b.eyeAge+dt
-        local cd=(b.act>=3) and 8.5 or 11.5
-        if b.eyeAge>=math.min(b.eyeCooldown,cd) and inFront and pos then
-            if not W.hit(p,eyeWp,pos,b.eyeActor) and Boss.claim(m,"eye") then
-                b.eyePhase="charge"
-                b.eyeAge=0
-                b.eyeTarget=W.copy(pos)
-                W.fxAt(p,"foghorn",eyeWp,0.88,0.82,"bow_eye_charge_horn")
-                W.fxAt(p,"alarm",eyeWp,0.95,0.68,"bow_eye_charge_alarm")
-                if m.announce then m:announce("BOW EYE CHARGING — DODGE OR SHOOT THE LENS!",2.6) end
-            end
-        end
-    elseif b.eyePhase=="charge" then
-        b.eyeAge=b.eyeAge+dt
-        local u=math.max(0,math.min(1,b.eyeAge/2.1))
-        if pos then
-            -- Tracks player with smooth lag so dashes/grapples can outrun the lock!
-            local blend=1-math.exp(-dt*2.4)
-            b.eyeTarget=add(b.eyeTarget,add(pos,b.eyeTarget,-1),blend)
-        end
-        -- Escalating furnace light + swelling charge orb at the Bow Eye itself!
-        local strobe=0.85+0.25*math.sin(b.eyeAge*22)
-        iris(m,b,(28000+155000*u*u)*strobe,EYE_CHARGE_COL,1.4+2.8*u)
-        -- Clearly visible sweeping laser sight + contracting ground scorch ring at eyeTarget!
-        local pulseW=3+3*u
-        W.line(p,b.eyeBeam,eyeWp,b.eyeTarget,pulseW,"amber")
-        setEyeRim(p,b.eyeRing,b.eyeTarget,3+5*u)
-        if math.floor((b.eyeAge-dt)/0.22)<math.floor(b.eyeAge/0.22) then
-            W.vfx(p,"sparks",eyeWp,1.4+1.0*u)
-            W.vfx(p,"sparks",b.eyeTarget,1.4)
-        end
-        if b.eyeAge>=2.1 then
-            b.eyePhase="fire"
-            b.eyeAge=0
-            b.eyeBurnAt=0
-            W.fxAt(p,"blast",eyeWp,0.58,0.95,"bow_eye_fire")
-            W.fxAt(p,"explosion",b.eyeTarget,0.72,0.85,"bow_eye_impact")
-            W.vfx(p,"megaBoom",b.eyeTarget,2.0)
-        end
-    elseif b.eyePhase=="fire" then
-        b.eyeAge=b.eyeAge+dt
-        if pos then
-            -- Slow sweep during discharge so a fast lateral swing clears it cleanly
-            local blend=1-math.exp(-dt*0.95)
-            b.eyeTarget=add(b.eyeTarget,add(pos,b.eyeTarget,-1),blend)
-        end
-        iris(m,b,220000+40000*math.sin(b.eyeAge*38),EYE_FIRE_COL,4.4+0.6*math.sin(b.eyeAge*34))
-        -- Blazing double-layered furnace beam + wide scorch ring at impact point.
-        W.line(p,b.eyeBeam,eyeWp,b.eyeTarget,52,"beacon")
-        W.line(p,b.eyeAura,eyeWp,b.eyeTarget,86,"amber")
-        setEyeRim(p,b.eyeRing,b.eyeTarget,12)
-        if (m.time or 0)>=(b.eyeBurnAt or 0) then
-            b.eyeBurnAt=(m.time or 0)+0.24
-            W.vfx(p,"sparks",b.eyeTarget,2.0)
-            W.vfx(p,"steam",b.eyeTarget,2.0)
-            W.vfx(p,"mechDmg",b.eyeTarget,1.6)
-            Hazards.strikeDefenders(p,m,b.eyeTarget,520,420,160,1100,"bow_eye")
-            if pos and len(add(pos,b.eyeTarget,-1))<480 then
-                local away=unit(add(pos,eyeWp,-1))
-                hurtPlayer(p,m,pos,eyeWp,20,add(v(0,0,460),away,920),1)
-                if runState then runState.dip=math.max(runState.dip or 0,2.8) end
-            end
-        end
-        if b.eyeAge>=1.5 then
-            releaseEye(b,(b.act>=3) and 8.5 or 11.5)
-        end
-    end
-end
-
--- Four split seams ride the contact plane, never the airborne pawn.
--- The two halves draw apart for two beats, then snap together at the toll.
+-- The deck itself warns. Eight tread plates around the contact point lift on
+-- their outer hinges for two beats, breathe steam from the dark gap, and slam
+-- on the frame that checks for feet. They ride the hull, never the airborne pawn.
+local PLATE=v(150,430,9)
 local function drawSeams(m,b,p)
     local hp,hr=m:getHullFrame()
     local t=b.bellAge
-    local lift=math.min(1,t/1.6)*math.min(1,(2.4-t)/0.28)
-    local gap=12+72*lift
+    local beat=math.min(1,t/0.8)
+    local second=math.max(0,math.min(1,(t-0.8)/0.8))
+    local slam=math.max(0,math.min(1,(2.4-t)/0.12))
+    local lift=(7*beat*beat*(3-2*beat)+13*second*second*(3-2*second))*slam
+    -- Flush with the deck at first, so they rise out of it instead of appearing.
+    local seat=-6*math.max(0,1-t/0.3)
     for i=1,8 do
         local row=math.floor((i-1)/2)
-        local off=add(b.bellFoot,v((row-1.5)*310,(i%2==0 and 1 or -1)*(gap+275),0))
-        local wp=L.localToWorld(off,hp,hr)
-        local a=b.bellSeams[i]
-        if not W.valid(a) then
-            b.bellSeams[i]=W.box(p,wp,v(6,550,5),"amber",false,false,hr)
-        elseif a.K2_SetActorLocationAndRotation then
-            a:K2_SetActorLocationAndRotation(wp,hr,false,{},true)
+        local out=row<2 and -1 or 1
+        local hinge=add(b.bellFoot,v((row-1.5)*330+out*75,(i%2==0 and 1 or -1)*300,seat))
+        local a=math.rad(lift)
+        local gap=L.localToWorld(add(hinge,v(-out*75,0,-1.2)),hp,hr)
+        local pit=b.bellSeams[i]
+        if not W.valid(pit) then
+            b.bellSeams[i]=W.box(p,gap,v(PLATE.X,PLATE.Y,4),"metalBlack",false,false,hr)
+        elseif pit.K2_SetActorLocationAndRotation then
+            pit:K2_SetActorLocationAndRotation(gap,hr,false,{},true)
         end
-        -- Paired iron lips rise on beat two and drop together at impact.
-        local rise=math.max(0,math.min(1,(t-0.8)/0.88,(2.4-t)/0.24))
-        local edge=add(off,v(row<2 and -13 or 13,0,-4+22*rise))
-        local ep=L.localToWorld(edge,hp,hr)
-        local lip=b.bellLips[i]
-        if not W.valid(lip) then
-            b.bellLips[i]=W.box(p,ep,v(18,550,10),"metalBeam",false,false,hr)
-        elseif lip.K2_SetActorLocationAndRotation then
-            lip:K2_SetActorLocationAndRotation(ep,hr,false,{},true)
+        local mid=add(hinge,v(-out*75*math.cos(a),0,75*math.sin(a)-1))
+        local wp=L.localToWorld(mid,hp,hr)
+        local rot=L.composeRot(hr,{Pitch=-out*lift,Yaw=0,Roll=0})
+        local plate=b.bellLips[i]
+        if not W.valid(plate) then
+            b.bellLips[i]=W.box(p,wp,PLATE,"metalBlack",false,false,rot)
+        elseif plate.K2_SetActorLocationAndRotation then
+            plate:K2_SetActorLocationAndRotation(wp,rot,false,{},true)
         end
-        if t>=b.bellWarnAt and i%2==0 then
-            local vent=L.localToWorld(add(off,v(0,-275,0)),hp,hr)
-            W.vfx(p,t<0.8 and "dust" or "sparks",vent,0.65+0.45*lift)
+        if t>=b.bellWarnAt then
+            local vent=L.localToWorld(add(hinge,v(-out*140,(row%2==0 and 1 or -1)*150,6)),hp,hr)
+            W.vfx(p,t<0.8 and "dust" or "steam",vent,t<0.8 and 0.9 or 0.55)
         end
     end
     if t>=b.bellWarnAt then b.bellWarnAt=b.bellWarnAt+0.8 end
@@ -723,7 +435,7 @@ local function advanceThreat(m,b)
             -- before its damage tick and let the salvo own this turn.
             if t then
                 Hazards.cancelAttacks(m)
-                if t.kind=="eye" then releaseEye(b,1.5) end
+                if t.kind=="eye" then Eye.release(b,1.5) end
                 if t.kind=="bell" then
                     b.bellPhase,b.bellAge,b.bellBlastAge="idle",0,nil
                     clearSlot(b.bellSeams)
@@ -754,7 +466,7 @@ function Boss.tick(m,p,pos,ground,dt,runState)
     local b=m and m.boss
     if not b or dt<=0 then return end
     if m.stage=="collapse" or m.stage=="escaped" or m.stage=="failed" then
-        if not b.eyeBlinded and b.eyePhase~="idle" then releaseEye(b,1.25) end
+        if not b.eyeBlinded and b.eyePhase~="idle" then Eye.release(b,1.25) end
         clearSlot(b.bellSeams)
         clearSlot(b.bellLips)
         setLight(b.bellLight,0,BELL_WARN_COL)
@@ -777,7 +489,7 @@ function Boss.tick(m,p,pos,ground,dt,runState)
         local t=b.threat
         if not t or t.kind~="warden" then b.threat=nil end
         b.recoverUntil=(m.time or 0)+2.0
-        if not b.eyeBlinded then releaseEye(b,2.0) end
+        if not b.eyeBlinded then Eye.release(b,2.0) end
         b.bellPhase="idle"
         b.bellAge=0
         b.bellCooldown=2.0
@@ -787,7 +499,7 @@ function Boss.tick(m,p,pos,ground,dt,runState)
         setLight(b.bellLight,0,BELL_WARN_COL)
     end
     b.lastBroken=broken
-    tickBowEye(m,b,p,pos,q,dt,runState)
+    Eye.tick(m,b,p,pos,q,ground,dt,runState,Boss.claim,hurtPlayer)
     tickBellToll(m,b,p,pos,onHull and q.Z>0,ground,dt,runState)
     tickSternJetwash(m,b,p,pos,q,dt,runState)
     tickDiegeticCues(m,b,p,pos)

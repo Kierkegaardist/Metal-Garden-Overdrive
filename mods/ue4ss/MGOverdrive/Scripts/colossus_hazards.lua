@@ -714,6 +714,7 @@ function H.cancelAttacks(m)
     local hz=m.hazards
     if not hz then return end
     if m.lantern then require("colossus_lantern").cancel(m) end
+    if m.shake then require("colossus_shake").cancel(m) end
     for _,cr in ipairs(hz.cranes) do Crane.cancel(cr) end
     for _,pg in ipairs(hz.purges) do Vents.cancel(pg) end
     for i=#hz.flaks,1,-1 do

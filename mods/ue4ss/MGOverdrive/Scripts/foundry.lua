@@ -160,7 +160,9 @@ function F.enter(p,arena,liftFailed)
 end
 function F.tick(p,f,pos,ground,dt,attached,runState)
     f.runTime=(f.runTime or 0)+(dt or 0)
-    if f.machine then f.machine:tick(p,pos,dt,ground,runState)
+    if f.machine then
+        f.machine.hooked=attached and true or false
+        f.machine:tick(p,pos,dt,ground,runState)
     elseif f.lift then f.lift:tick(dt) end
     local layout=f.layout or stack
     if layout.recover then

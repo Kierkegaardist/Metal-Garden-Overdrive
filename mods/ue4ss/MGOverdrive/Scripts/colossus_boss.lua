@@ -574,6 +574,7 @@ local function advanceThreat(m,b)
         or k=="crane" and (s.phase=="windup" or s.phase=="sweep")
         or k=="steam" and (s.phase=="telegraph" or s.phase=="purge")
         or k=="flak" and #m.hazards.flaks>0
+        or k=="shake" and m.shake and require("colossus_shake").active(m)
         or k=="lantern" and m.lantern and (m.lantern.phase=="lock" or m.lantern.phase=="hold")
         or k=="warden" and not t.native and s.alive and m.time-t.start<3.2 then return end
     b.threat=nil

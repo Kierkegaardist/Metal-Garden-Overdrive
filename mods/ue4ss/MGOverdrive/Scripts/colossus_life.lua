@@ -217,7 +217,9 @@ function Life.tick(m,p,pos,dt)
     if rain then
         if m.time>=life.roofAt and pos then
             life.roofAt=m.time+.3
-            life.covered=air.rain>.02 and W.hit(p,add(pos,v(0,0,120)),add(pos,v(0,0,9000)))~=nil
+            life.covered=W.hit(p,add(pos,v(0,0,120)),add(pos,v(0,0,9000)))~=nil
+            local q=L.worldToLocal(pos,m:getHullFrame())
+            life.aboard=math.abs(q.X)<9800 and math.abs(q.Y)<6800 and q.Z>-7500
         end
         life.roof=life.roof+((life.covered and 1 or 0)-life.roof)*(1-math.exp(-dt*5))
         local d=air.rain*(1-life.roof)

@@ -16,6 +16,7 @@ local Fx=require("colossus_fx")
 local Life=require("colossus_life")
 local Lantern=require("colossus_lantern")
 local Power=require("colossus_power")
+local Shake=require("colossus_shake")
 local Loco=require("colossus_loco")
 local v,add=W.v,W.add
 
@@ -1095,6 +1096,7 @@ function Colossus:reset(cycleConfig)
     Boss.reset(self)
     Life.reset(self)
     Lantern.reset(self)
+    Shake.reset(self)
     shutterPose(self,nil,true)
     Loco.reset(self.loco,"stride")
     self:applyMutator(self.mutatorSpec or MUTATORS[1])
@@ -1129,6 +1131,7 @@ function Colossus:clear()
     if W.scrapeBursts then W.scrapeBursts(self,false) end
     clearSpray(self)
     Lantern.clear(self)
+    Shake.clear(self)
     Life.clear(self)
     Fx.clear(self)
     Atmosphere.clear(self)
@@ -1333,6 +1336,7 @@ function Colossus:tick(p,pos,dt,ground,runState)
     end
     Power.tick(self,p,dt)
     Lantern.tick(self,p,pos,dt,runState)
+    Shake.tick(self,p,pos,ground,dt,runState)
     Life.tick(self,p,pos,dt)
     fallLocks(self,p,dt)
     -- Footfall VFX & attenuated deep coastal bass impacts + bay water splash.
@@ -1732,6 +1736,7 @@ function C.build(p,f)
     self.fresh=true
     Life.build(self,p)
     Lantern.build(self,p,keep)
+    Shake.build(self)
     if loadedClasses.leaf and loadedClasses.prow then
         local pivot=v(10070,0,-656)
         self.leaves={}

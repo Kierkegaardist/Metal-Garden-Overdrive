@@ -102,7 +102,7 @@ function Lantern.reset(m)
     local la=m.lantern
     if not la then return end
     la.phase,la.age,la.rest,la.yaw,la.lit,la.caught="sweep",0,4,70,1,0
-    la.claimed,la.at,la.tan=nil,nil,nil
+    la.claimed,la.at,la.reach=nil,nil,nil
     if m.fresh then la.lit=0 end
     la.blasts={}
     local k=(m.config and m.config.hpScale) or 1
@@ -148,6 +148,17 @@ local function throw(m,la,p,from)
         s.fly={from=add(from,v(0,0,300)),to=add(la.at,v(off*math.cos(a),off*math.sin(a),0)),age=-(i-1)*Lantern.GAP,spin=i*50}
     end
     la.salvo=ring+1
+end
+
+-- Promise the ground under the light. Everything that follows lands inside it.
+function Lantern.fire(m,p,at)
+    local la=m.lantern
+    local from=la.from or m:getDeckPoint(Lantern.OFF)
+    la.at=at
+    la.phase,la.age,la.pool="lock",0,Lantern.POOL
+    throw(m,la,p,from)
+    W.fxAt(p,"distantCannon",from,.8,1,"lantern_fire")
+    W.fxAt(p,"missileFire",from,.6,.8,"lantern_throw")
 end
 
 local function land(m,la,p,pos,s,i,runState)
@@ -235,9 +246,13 @@ function Lantern.tick(m,p,pos,dt,runState)
     -- Patrol: a slow circle, breathing in and out over the water.
     la.yaw=(la.yaw+dt*Lantern.TURN)%360
     local hull=m:getHullFrame()
-    local reach=14500+5200*math.sin(m.time*.21)
+    -- It walks the water at the range where it last had something to look at.
+    local want=14500+5200*math.sin(m.time*.21)
+    if prey then want=clamp(math.sqrt((pos.X-hull.X)^2+(pos.Y-hull.Y)^2),8000,24000) end
+    la.reach=la.reach and la.reach+(want-la.reach)*(1-math.exp(-dt*.35)) or want
+    local reach=la.reach
     local a=math.rad(la.yaw)
-    local path=v(hull.X+reach*math.cos(a),hull.Y+reach*math.sin(a),sea)
+    local path=v(hull.X+reach*math.cos(a),hull.Y+reach*math.sin(a),prey and math.max(sea,pos.Z-90) or sea)
     if not la.at then la.at=path end
     local pool=Lantern.POOL
     if la.phase=="sweep" or la.phase=="dark" then
@@ -275,10 +290,7 @@ function Lantern.tick(m,p,pos,dt,runState)
             local foot=W.hit(p,pos,add(pos,v(0,0,-9000)))
             la.at=foot and W.copy(foot) or v(pos.X,pos.Y,math.min(pos.Z,sea))
             if la.at.Z<sea then la.at.Z=sea end
-            la.phase,la.age,la.pool="lock",0,pool
-            throw(m,la,p,from)
-            W.fxAt(p,"distantCannon",from,.8,1,"lantern_fire")
-            W.fxAt(p,"missileFire",from,.6,.8,"lantern_throw")
+            Lantern.fire(m,p,la.at)
         end
     elseif la.phase=="lock" then
         if la.age>=Lantern.FLIGHT+Lantern.GAP*(Lantern.SHELLS-1)+.35 then

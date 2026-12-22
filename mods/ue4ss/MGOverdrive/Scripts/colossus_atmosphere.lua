@@ -17,27 +17,27 @@ local Atm={}
 Atm.PHASES={
     hunt={
         d=0.029,h=0.175,col={0.060,0.084,0.108},dc={0.50,0.32,0.15},de=4,
-        sun=4.2,sc={1,0.80,0.58},sky=0.82,kc={0.66,0.85,1},
+        sun=4.2,sc={1,0.80,0.58},sky=1.0,kc={0.66,0.85,1},
         furnaceScale=1.00,stormVol=0.08,musicPart=1,lightningInterval=0,
     },
     dusk={
         d=0.033,h=0.165,col={0.050,0.056,0.076},dc={0.56,0.21,0.06},de=5,
-        sun=3.2,sc={1,0.58,0.34},sky=0.64,kc={0.70,0.78,1},
+        sun=3.2,sc={1,0.58,0.34},sky=0.88,kc={0.70,0.78,1},
         furnaceScale=1.15,stormVol=0.16,musicPart=1,lightningInterval=26.0,
     },
     squall={
         d=0.044,h=0.140,col={0.046,0.068,0.076},dc={0.05,0.09,0.10},de=3,
-        sun=1.5,sc={0.72,0.92,1},sky=0.72,kc={0.60,0.86,1},
+        sun=1.5,sc={0.72,0.92,1},sky=1.05,kc={0.60,0.86,1},
         furnaceScale=1.35,stormVol=0.34,musicPart=1,lightningInterval=12.0,
     },
     tempest={
         d=0.040,h=0.130,col={0.020,0.030,0.046},dc={0.03,0.05,0.08},de=3,
-        sun=0.75,sc={0.62,0.80,1},sky=0.42,kc={0.55,0.76,1},
+        sun=0.75,sc={0.62,0.80,1},sky=0.74,kc={0.55,0.76,1},
         furnaceScale=1.65,stormVol=0.46,musicPart=2,lightningInterval=6.5,
     },
     collapse={
         d=0.042,h=0.130,col={0.060,0.030,0.022},dc={0.46,0.13,0.03},de=3,
-        sun=1.6,sc={1,0.48,0.24},sky=0.40,kc={1,0.74,0.60},
+        sun=1.6,sc={1,0.48,0.24},sky=0.66,kc={1,0.74,0.60},
         furnaceScale=1.80,stormVol=0.42,musicPart=2,lightningInterval=5.5,
     },
     wreckage={
@@ -292,6 +292,11 @@ function Atm.tick(p,m,pos,dt)
     local flash=f*f*(0.55+0.45*math.cos((1-f)*24))
     a.flashNow=flash
     local dim=a.dim or 1
+    -- The game runs a fixed exposure, so eyes adjust here: under the ship's own
+    -- roofs the sky fills more, and the bay outside keeps its weather.
+    local life=m.life
+    local eye=life and life.aboard and (life.covered and 2.3 or 1.4) or life and life.covered and 1.3 or 1
+    a.eye=(a.eye or 1)+(eye-(a.eye or 1))*(1-math.exp(-dt*1.1))
     if W.valid(a.sun) then
         pcall(function()
             a.sun:SetIntensity(L.sun*dim+flash*2.4)
@@ -300,7 +305,7 @@ function Atm.tick(p,m,pos,dt)
     end
     if W.valid(a.skyLight) then
         pcall(function()
-            a.skyLight:SetIntensity(L.sky*dim+flash*2.0)
+            a.skyLight:SetIntensity(L.sky*a.eye*dim+flash*2.0)
             a.skyLight:SetLightColor(rgb(L.kc))
         end)
     end

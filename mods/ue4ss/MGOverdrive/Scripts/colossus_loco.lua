@@ -359,6 +359,7 @@ function Loco.reset(self,mode)
     self.staggerPitch=0
     self.staggerRoll=0
     self.kickPitch,self.kickRoll,self.load=0,0,0
+    self.shakeRoll=0
     self.collapseActive=false
     self.collapseProgress=0
     self.wreckageActive=false
@@ -519,7 +520,7 @@ function Loco.step(self,dt,sampleGround)
         +0.32*math.sin(self.clock*2*math.pi/7.5-1.1)*self.idle
         +(self.listPitch or 0)+(self.kickPitch or 0)+colPitch
     local roll=mount.r+0.78*math.sin(self.phase*math.pi*2+0.7)*walkScale+self.bank
-        +(self.listRoll or 0)+(self.kickRoll or 0)+colRoll
+        +(self.listRoll or 0)+(self.kickRoll or 0)+(self.shakeRoll or 0)+colRoll
     local hipZ=groundPos.Z+Loco.HIP_STAND-Loco.HIP_KNEEL_DROP*kSmooth+heave-colDrop
 
     local hipOrigin=v(groundPos.X,groundPos.Y,hipZ)

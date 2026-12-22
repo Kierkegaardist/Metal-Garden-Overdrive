@@ -26,10 +26,24 @@ The original M3 dimensions below describe the bare kit. With the new belfry the 
 
 Sprint from the beach toward the rear-right knee shelf. Cast as it enters reach, keep the target in sight and hold forward to reel in. Turn across the cable to swing freely. As the knee rises, release and cast again to the underside of the aft hull, just outside the transverse walkway. Dash inward as you reach the keel and land on the crossover.
 
-* **Fore route** - Take the nearer suspension bridge and double back up its ramp to the yellow landing.
-* **Aft route** - Cross under the hull to the other bridge. Traverse its full span past the bell and climb the opposite ramp.
+Both routes are the same path turned half round. Ochre arrows point the way and an ochre frame always means a way through.
 
-From either Zone 1 outer shelf, follow the grate outboard. Cast to the yellow overhead beam beside the flywheel and swing across the trench onto the striped vent. Stay in the jet until the roof clears, then steer toward the amber edge. The two shafts feed opposite sides of the dorsal city. From either 15 m terrace take the inner walkway toward negative local Y, switch to the outer lane on the first pad, and alternate lanes at each turn. The top bridges converge on the engine spire.
+1. **Cross deck.** Land here from the keel or ride the hoist up from the ore chute.
+2. **Bridge.** Level, past the bell, with a gate at each end.
+3. **Stair.** One wide flight into the turbine hall.
+4. **Turbine hall.** Turn along it to the steam shaft. The column lifts you to the amber rim, then the gangway leads over the parapet to the quay.
+
+From either 15 m terrace take the inner walkway toward negative local Y, switch to the outer lane on the first pad, and alternate lanes at each turn. The top bridges converge on the engine spire.
+
+### Refuse shafts
+
+| Shaft | From | To |
+| --- | --- | --- |
+| Ash lift | Wing of the cross deck | Crane yard |
+| Hopper | Upper leg landings (four) | Over the parapet |
+| Refuse drop | Trapdoor on the bare roof | Ore chute |
+
+Flaps are solid at rest and let go only while they swing. `colossus_shafts.lua` holds the tunables.
 
 ### Continuous route test
 
@@ -38,9 +52,11 @@ Run separately in Git Bash with the game closed and fresh run names. Each run us
 ```bash
 tools/tests/dredger_run.sh m4Fore colossusThrough1 180
 tools/tests/dredger_run.sh m4Aft colossusThrough-1 180
+tools/tests/dredger_run.sh kneel colossusKneelBoard 300
+tools/tests/dredger_run.sh bell colossusBellBoard 300
 ```
 
-Check the three `THRU_GRIP` contacts (rear-right knee, aft hull, matching boiler truss), 19 grounded `CROWN_STEP` entries and `THRU_SUMMIT` with zero warps after spawn. The driver monitors pawn identity, displacement and course warps throughout. It uses movement, aim, grapple and dash inputs. Like the other Colossus probes it keeps health high and runs without sound or Steam. The older `colossusCity` test starts at the vents and covers only the upper routes.
+Check the `THRU_GRIP` contacts (rear-right knee, aft hull), 22 grounded `CROWN_STEP` entries and `THRU_SUMMIT` with zero warps after spawn. The driver monitors pawn identity, displacement and course warps throughout. It uses movement, aim, grapple and dash inputs. Like the other Colossus probes it keeps health high and runs without sound or Steam. The older `colossusCity` test starts at the vents and covers only the upper routes.
 
 ## 2. Master Scale Sheet (UE5 cm / metres)
 

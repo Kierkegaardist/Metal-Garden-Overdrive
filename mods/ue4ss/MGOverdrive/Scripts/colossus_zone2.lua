@@ -215,7 +215,7 @@ function Z.build(m,p,keep,fixed,linked)
             hub=at(-1820,3910,-1630),
             grateOff=at(-2780,5060,-2440),
             shortcutVent=at(-2780,4660,-2860),
-            valveOff=at(-2780,4320,-2320),
+            valveOff=at(-2780,4400,-2320),
             breached=false,
             valveBlown=false,
             surgeUntil=0,
@@ -223,10 +223,8 @@ function Z.build(m,p,keep,fixed,linked)
             shortSteamAt=0,
         }
         table.insert(m.boilers,b)
-        -- Leave the drop open below the overhead purchase.
-        fixed(at(-3290,4400,-3400),v(1020,1790,95),"grate","nave"..tag)
-        fixed(at(-2200,4930,-870),v(640,2140,130),"metalBlack","truss"..tag)
-        fixed(at(-2200,4930,-945),v(36,200,14),"oxide")
+        -- The hall floor is the head of the keel stair (colossus_zone1).
+        fixed(at(-2200,5115,-870),v(640,1770,130),"metalBlack","truss"..tag)
         fixed(b.vent,v(1050,1240,100),"grate","vent"..tag)
         fixed(at(-1100,5100,-3330),v(1100,1290,80),"metalAged")
         fixed(at(0,5100,300),v(1080,1330,100),"deck","rim"..tag)
@@ -242,16 +240,18 @@ function Z.build(m,p,keep,fixed,linked)
         if m.spawnPart then
             local gWp=L.localToWorld(gOff,hp,hr)
             local gWr=gRot and L.composeRot(hr,gRot) or hr
-            local gantry=m.spawnPart("gantry",gWp,gWr,v(3560,580,4600),"cement",false)
+            local gantry=m.spawnPart("gantry",gWp,gWr,v(3560,580,4600),"cement")
             m:attachToHull(gantry,gOff,gRot)
+            m:registerActor(gantry,"gantry"..tag,true,gOff,gRot)
         end
         -- Sculpted 24-segment cast-iron & steel industrial flywheel (1 actor per side, frees 32 actors).
         local pos=L.localToWorld(b.hub,hp,hr)
         if m.spawnPart then
-            b.gear=m.spawnPart("flywheel",pos,hr,v(2400,420,2400),"iron",false)
+            b.gear=m.spawnPart("flywheel",pos,hr,v(2400,420,2400),"iron")
         else
-            b.gear=keep(W.box(p,pos,v(620,660,620),"cementDark",false,false,hr))
+            b.gear=keep(W.box(p,pos,v(620,660,620),"cementDark",true,false,hr))
         end
+        m:registerActor(b.gear,"flywheel"..tag,false)
         -- Recessed warm furnace backlight inside turbine cavern silhouetting the spinning iron spokes!
         local lamp=keep(W.lamp(p,L.localToWorld(at(-1860,3680,-1630),hp,hr),{R=1.0,G=0.48,B=0.16,A=1},4200,24500))
         lamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
@@ -265,13 +265,13 @@ function Z.build(m,p,keep,fixed,linked)
         gInfo.obj=b
         b.grate=grate
         b.castDoor=m.serviceKit
-        -- The guides carry the blast door down to the nave, leaving the jet open above.
+        -- The guides carry the blast door down to the duct ledge, leaving the jet open above.
         for _,k in ipairs({-1,1}) do
-            fixed(at(-2780+k*460,5060,-2470),v(94,172,1840),"metalBeam")
+            fixed(at(-2780+k*460,5060,-2255),v(94,172,1410),"metalBeam")
             fixed(at(-2780+k*460,5150,-2210),v(48,18,360),"oxide")
         end
         fixed(at(-2780,5060,-1930),v(924,148,108),"metalBlack")
-        fixed(at(-2780,4170,-2140),v(310,134,1440),"pipe")
+        fixed(at(-2780,4260,-2140),v(310,134,1440),"pipe")
         b.grateInfo=gInfo
         -- Warm amber furnace bleed light right behind the exterior grate so players spot the breachable entrance!
         local gLamp=keep(W.lamp(p,L.localToWorld(at(-2780,5300,-2420),hp,hr),{R=1.0,G=0.54,B=0.20,A=1},2400,22000))
@@ -280,11 +280,13 @@ function Z.build(m,p,keep,fixed,linked)
         end
         b.grateLamp=gLamp
         fixed(at(-2780,4660,-2920),v(1040,760,84),"grate","shortcut_duct"..tag)
-        fixed(at(-2780,3880,320),v(960,820,92),"deck","shortcut_exit"..tag)
+        -- Out of the shaft, through the gap in the parapet and down onto the ruin's ramp.
+        fixed(at(-3060,3675,320),v(360,1230,92),"deck","shortcut_exit"..tag)
+        fixed(at(-2700,4090,320),v(360,400,92),"deck")
         -- Playable Interior Boiler Cavern: staggered mid-shaft catwalk galleries + warm furnace lamp
         -- so breaching the grate puts the player inside a lit, navigable vertical engine room (0 movers).
-        fixed(at(-2190,4250,-1820),v(480,440,64),"grate","boiler_catwalk_lo"..tag)
-        fixed(at(-3390,4320,-820),v(480,440,64),"grate","boiler_catwalk_hi"..tag)
+        fixed(at(-2190,4440,-1820),v(480,440,64),"grate","boiler_catwalk_lo"..tag)
+        fixed(at(-3010,4080,-820),v(400,440,64),"grate","boiler_catwalk_hi"..tag)
         local intLamp=keep(W.lamp(p,L.localToWorld(at(-2780,4480,-1650),hp,hr),{R=1.0,G=0.47,B=0.16,A=1},2600,16500))
         intLamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
         b.intLamp=intLamp
@@ -337,12 +339,19 @@ function Z.tick(m,p,pos,dt,runState)
             W.vfx(p,"steam",W.add(b.world,v(0,0,85)),1.65)
             if W.len(d)<5000 then W.fxAt(p,"hiss",b.world,0.82,0.36,"boiler"..b.side) end
         end
-        if d.Z>40 and d.Z<3530 and math.abs(d.X)<440 and math.abs(d.Y)<520 then
+        -- Once you ride it the column holds on a little past its rim.
+        local hold=b.riding and 130 or 0
+        b.riding=d.Z>40 and d.Z<3530 and math.abs(d.X)<440+hold and math.abs(d.Y)<520+hold
+        if b.riding then
             local cm=p.CharacterMovement
             local vel=W.copy(cm.Velocity)
             -- Entrain the rider in the moving column while preserving steering.
             local flow=W.add(b.world,b.previous or b.world,-1)
             local gain=math.min(1,dt*4)
+            -- Air is drawn in at the rim: it carries you off the edge and leaves the middle to you.
+            local function draw(a,core) return a>core and (core-a)*3 or a<-core and (-core-a)*3 or 0 end
+            flow=W.add(flow,fwd,draw(d.X,220)*dt)
+            flow=W.add(flow,right,draw(d.Y,300)*dt)
             vel.X=vel.X+gain*(flow.X/dt-vel.X)
             vel.Y=vel.Y+gain*(flow.Y/dt-vel.Y)
             -- The last three metres bend toward the outfeed apron. Scale

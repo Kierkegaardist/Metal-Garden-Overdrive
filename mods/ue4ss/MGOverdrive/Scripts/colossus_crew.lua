@@ -84,6 +84,7 @@ function Crew.resetGarrisons(m)
         hide(g.actor,false)
         enableCol(g.actor,true)
         hide(g.beacon,false)
+        enableCol(g.beacon,true)
     end
 end
 
@@ -100,6 +101,7 @@ function Crew.damageGarrison(p,m,g,dmg,weapon,point,charge)
         hide(g.actor,true)
         enableCol(g.actor,false)
         hide(g.beacon,true)
+        enableCol(g.beacon,false)
         W.vfx(p,"mechBoom",wp,2.2)
         W.vfx(p,"wallBreak",wp,1.6)
         W.fxAt(p,"explosion",wp,0.82,0.88,"gar_boom_"..g.id)

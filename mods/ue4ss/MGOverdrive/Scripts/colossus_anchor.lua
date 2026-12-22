@@ -43,12 +43,14 @@ function Anchor.build(m,p,keep)
     if not W.valid(brake) then return an end
     an.belts={}
     for i,s in ipairs({1,-1}) do
-        local a=m.spawnTransient("RamBelt",L.localToWorld(add(Anchor.TIP,v(0,s*Anchor.HUB,0)),hp,hr),lie,v(520,520,150),"stripes",false)
+        local a=m.spawnTransient("RamBelt",L.localToWorld(add(Anchor.TIP,v(0,s*Anchor.HUB,0)),hp,hr),lie,v(520,520,150),"stripes",true)
         if W.valid(a) then
             a:SetActorScale3D(v(1.95,1.95,2.2))
             a:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
             m.fxActors[#m.fxActors+1]=a
             an.belts[i]=a
+            m:registerActor(a,"trim",false)
+            m:alias(a,function() return true end,function() return an.phase=="ready" and an.brake or nil end)
         end
     end
     brake:SetActorHiddenInGame(true)
@@ -56,6 +58,10 @@ function Anchor.build(m,p,keep)
     m:registerActor(brake,"anchor_brake",true,Anchor.TIP)
     an.brake=brake
     an.info=m.tracked[brake:GetAddress()]
+    if m.prow then m:alias(m.prow,function(q)
+        local x,z=q.X+6600-Anchor.TIP.X,q.Z-Anchor.TIP.Z
+        return math.abs(q.Y)<960 and x*x+z*z<340^2
+    end,function() return an.phase=="ready" and brake or nil end) end
     an.info.kind="anchor"
     an.info.hp,an.info.maxHp=Anchor.HP,Anchor.HP
     an.lines={}
@@ -73,7 +79,7 @@ local function showGrab(m,on)
     local list={m.grab}
     for _,j in ipairs(m.jaws or {}) do list[#list+1]=j.actor end
     if m.boss then list[#list+1]=m.boss.grabBand end
-    for _,a in ipairs(list) do if W.valid(a) then a:SetActorHiddenInGame(not on) end end
+    for _,a in ipairs(list) do if W.valid(a) then a:SetActorHiddenInGame(not on) a:SetActorEnableCollision(on) end end
     local mount=m.boss and m.boss.grabMount
     if W.valid(mount) then
         mount:SetActorEnableCollision(on)
@@ -82,13 +88,33 @@ local function showGrab(m,on)
     end
 end
 
+-- The grab that is out on its cable: it does not land on itself.
+local function own(p,an)
+    local list={p}
+    for _,a in ipairs({an.copy or false,table.unpack(an.riders or {})}) do if a and W.valid(a) then list[#list+1]=a end end
+    return list
+end
+-- Iron on the bottom of the bay is as solid as iron on the ship.
+local function harden(m,an)
+    for i,a in ipairs({an.copy,table.unpack(an.riders or {})}) do
+        if W.valid(a) then
+            local c=a.StaticMeshComponent
+            c:SetCollisionProfileName(FName("BlockAllDynamic"),true)
+            c:SetCollisionEnabled(3)
+            m:registerActor(a,"grab_down_"..i,false)
+        end
+    end
+end
 local function arm(an,on)
     an.brake:SetActorEnableCollision(on)
-    for _,a in ipairs(an.belts or {}) do if W.valid(a) then a:SetActorHiddenInGame(not on) end end
+    for _,a in ipairs(an.belts or {}) do if W.valid(a) then a:SetActorHiddenInGame(not on) a:SetActorEnableCollision(on) end end
 end
 
-local function scrap(an)
-    if an.copy then for _,a in ipairs(an.riders or {}) do W.destroy(a) end W.destroy(an.copy) end
+local function scrap(m,an)
+    if an.copy then
+        for _,a in ipairs({an.copy,table.unpack(an.riders or {})}) do if W.valid(a) and a.GetAddress then m.tracked[a:GetAddress()]=nil end end
+        for _,a in ipairs(an.riders or {}) do W.destroy(a) end W.destroy(an.copy)
+    end
     an.copy,an.riders=nil,nil
     for _,c in ipairs(an.lines or {}) do c:SetActorHiddenInGame(true) end
     an.shown=nil
@@ -98,7 +124,7 @@ function Anchor.reset(m)
     local an=m.anchor
     if not an or not an.brake then return end
     if an.copy then showGrab(m,true) end
-    scrap(an)
+    scrap(m,an)
     an.phase,an.age="ready",0
     an.maxHp=math.floor(Anchor.HP*((m.config and m.config.hpScale) or 1)+.5)
     an.hp=an.maxHp
@@ -108,7 +134,7 @@ function Anchor.reset(m)
     arm(an,true)
 end
 function Anchor.clear(m)
-    if m.anchor then scrap(m.anchor) end
+    if m.anchor then scrap(m,m.anchor) end
     m.anchor=nil
 end
 -- True while the grab is anywhere but on its hook.
@@ -236,12 +262,13 @@ function Anchor.tick(m,p,pos,dt,runState)
             end
         end
         if not an.floor then
-            local hit=W.hit(p,an.lip,add(an.lip,v(0,0,-20000)),m.grab)
+            local hit=W.hit(p,an.lip,add(an.lip,v(0,0,-20000)),nil,own(p,an))
             an.floor=math.max(sea-420,hit and hit.Z or sea-420)
         end
         if an.lip.Z<=an.floor then
             an.lip.Z=an.floor
             an.phase,an.age="pay",0
+            harden(m,an)
             local wet=an.floor<sea+60
             if wet then Life.splash(m,v(an.lip.X,an.lip.Y,sea),1) end
             W.vfx(p,"excavate",v(an.lip.X,an.lip.Y,math.max(sea,an.floor)+60),5)
@@ -301,7 +328,7 @@ function Anchor.tick(m,p,pos,dt,runState)
             jaws(an,3)
             if math.floor(an.age/.9)~=math.floor((an.age-dt)/.9) then W.fxAt(p,"hoist",tip,.8+.05*an.age,.7,"anchor_winch",0) end
             if an.age>=Anchor.REEL then
-                scrap(an)
+                scrap(m,an)
                 an.floor=nil
                 showGrab(m,true)
                 W.fxAt(p,"heavyDoor",tip,.6,1,"anchor_home")

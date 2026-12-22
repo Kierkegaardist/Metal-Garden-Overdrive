@@ -80,6 +80,7 @@ local function fan(p,resolve,machine)
         local dir=W.unit(add(add(forward,right,width*x),up,height*z))
         local point,_,actor,comp=W.hit(p,eye,add(eye,dir,1650))
         if machine and W.valid(actor) then
+            if machine.resolve then actor=machine:resolve(actor,point) end
             local target=machine.isTarget and machine:isTarget(actor)
                 or (W.valid(machine.pin) and actor:GetAddress()==machine.pin:GetAddress())
             if target then

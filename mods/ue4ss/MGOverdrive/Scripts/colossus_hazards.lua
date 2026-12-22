@@ -27,6 +27,8 @@ end
 local function enableCol(a,flag)
     if W.valid(a) and a.SetActorEnableCollision then a:SetActorEnableCollision(flag) end
 end
+-- What you cannot see must not stop you.
+local function show(a,on) hide(a,not on) enableCol(a,on) end
 local function aimRot(from,to)
     local d=add(to,from,-1)
     return {
@@ -113,7 +115,7 @@ function H.crackPlate(p,m,plate,source,wp)
     hide(plate.vent,false)
     plate.splitAt=m.time
     setSplit(plate,0)
-    for _,leaf in ipairs(plate.leaves) do hide(leaf.actor,false) end
+    for _,leaf in ipairs(plate.leaves) do show(leaf.actor,true) end
     if plate.info then plate.info.hp=0 plate.info.revision=(plate.info.revision or 0)+1 end
     local pos=wp or m:getDeckPoint(plate.off)
     W.vfx(p,"wallBreak",pos,1.8)
@@ -266,9 +268,9 @@ function H.build(m,p,keep,fixed)
         -- 2. Suspended Fortress Cargo Pod + Shootable Retaining Pin + Crackable Hull Armor Plate.
         -- The aft Crown stair crosses this bay at Z=1410. Hang the
         -- aft clevis under the slab, clear of the stair collision.
-        local startOff=at(3800,1400,s==1 and 1450 or 1135)
+        local startOff=at(4000,1400,s==1 and 1450 or 1135)
         -- Local mesh floor is -54.5 cm. Seat it on the split steel at Z=378.
-        local landOff=at(3800,1400,484)
+        local landOff=at(4000,1400,484)
         local cargoWp=L.localToWorld(startOff,hp,hr)
         local cargoActor=countActor(W.mesh and keep(W.mesh(p,"cargoPod",cargoWp,v(2.15,1.65,1.95),hr,true))
             or fixed(startOff,v(460,460,320),"metalPatina","cargo"..tag))
@@ -276,8 +278,8 @@ function H.build(m,p,keep,fixed)
             if cargoActor.K2_AttachToActor then cargoActor:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false) end
             m:registerActor(cargoActor,"cargo"..tag,true,startOff)
         end
-        local pinOff=at(3800,s==1 and 1590 or 1650,startOff.Z+188)
-        countActor(fixed(at(3800,1510,startOff.Z+248),v(112,314,100),"metalBeam"))
+        local pinOff=at(4000,s==1 and 1590 or 1650,startOff.Z+188)
+        countActor(fixed(at(4000,1510,startOff.Z+248),v(112,314,100),"metalBeam"))
         local pinActor=countActor(fixed(pinOff,v(110,110,120),"oxide","cargo_pin"..tag))
         local pinInfo=m.tracked[pinActor:GetAddress()]
         pinInfo.hp=35
@@ -285,19 +287,19 @@ function H.build(m,p,keep,fixed)
         pinInfo.kind="cargo_pin"
 
         -- Hull armor plate seated on the crane yard deck directly beneath the suspended cargo pod.
-        local plateOff=at(3800,1400,358)
+        local plateOff=at(4000,1400,358)
         local plateActor=countActor(fixed(plateOff,v(760,760,36),"cementDark","hull_plate"..tag))
         local plateInfo=m.tracked[plateActor:GetAddress()]
         plateInfo.hp=180
         plateInfo.maxHp=180
         plateInfo.kind="hull_plate"
-        local ventGlow=countActor(fixed(at(3800,1400,352),v(25,670,14),"amber"))
+        local ventGlow=countActor(fixed(at(4000,1400,352),v(25,670,14),"amber"))
         local leaves={}
         for _,k in ipairs({-1,1}) do
             local leaf=countActor(fixed(add(plateOff,v(k*188,0,4)),v(376,760,26),"metalAged"))
-            hide(leaf,true)
+            show(leaf,false)
             leaves[#leaves+1]={actor=leaf,side=k}
-            countActor(fixed(at(3800+k*364,1400,378),v(30,754,6),"stripes"))
+            countActor(fixed(at(4000+k*364,1400,378),v(30,754,6),"stripes"))
         end
         hide(ventGlow,true)
 
@@ -342,7 +344,7 @@ function H.build(m,p,keep,fixed)
 
         -- 5. M9 Interactive Volatile Furnace Fuel Canisters (3 per side = 6 total, 0 extra movers).
         local ordSpecs={
-            {id="ord_yard"..tag,  off=at(3550, 950,455)},
+            {id="ord_yard"..tag,  off=at(3850, 450,455)},
             {id="ord_ruins"..tag, off=at(5200,-1350,905)},
             {id="ord_quay"..tag,  off=at(1920,3010,455)},
         }
@@ -415,7 +417,7 @@ function H.reset(m)
     end
     for _,pl in ipairs(hz.plates) do
         pl.splitAt=nil
-        for _,leaf in ipairs(pl.leaves) do hide(leaf.actor,true) end
+        for _,leaf in ipairs(pl.leaves) do show(leaf.actor,false) end
         pl.cracked=false
         pl.hp=pl.maxHp
         pl.smokeAt=0
@@ -490,7 +492,9 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
             if pos and m.time>=(sl.checkAt or 0) then
                 sl.checkAt=m.time+(trackDown and 0.36 or 0.22)
                 local d=len(add(pos,hub,-1))
-                sl.los=d<24000 and not W.hit(p,hub,pos)
+                -- The lamp is bolted into its own tower.
+                local route=m.zone4 and m.zone4.routes[sl.side]
+                sl.los=d<24000 and not W.hit(p,hub,pos,route and route.tower)
             end
             -- The deck lights take their bearings from the Lantern.
             if yield or m.lantern and m.lantern.phase=="dark" then sl.los=false end

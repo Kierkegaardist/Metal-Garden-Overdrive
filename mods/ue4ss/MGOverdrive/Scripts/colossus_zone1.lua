@@ -17,10 +17,10 @@ local function frame(part,t,hp,hr)
     if part.lift then
         return L.localToWorld(v(side*3600,side*1900,Z.height(t,side)),hp,hr),hr
     end
-    local roll=3.1*math.sin(t*1.35+side*1.2)
-    local a=math.rad(roll)
+    -- Four parallel hangers: the bridge swings sideways and stays level.
+    local a=math.rad(3.1*math.sin(t*1.35+side*1.2))
     local offset=v(0,side*1900-1400*math.sin(a),-2650-1400*math.cos(a))
-    return L.localToWorld(offset,hp,hr),L.composeRot(hr,{Roll=roll})
+    return L.localToWorld(offset,hp,hr),side<0 and L.composeRot(hr,{Pitch=0,Yaw=180,Roll=0}) or hr
 end
 
 function Z.move(m,hp,hr,teleport,place)
@@ -54,28 +54,17 @@ function Z.build(m,p,keep,fixed,linked)
         end
         local bridge,bp,br=base("bridge",v(6000,760,90),"grate",false,"bridgeMesh")
         local lift,lp,lr=base("hoist",v(1160,1040,90),"deck",true,"hoistMesh")
-        -- Transverse transfers clear the bell's sweep. Opposite each car a
-        -- stepped outer landing leads back up to the leg galleries.
-        route.cross=fixed(v(s*2190,0,-4050),v(1330,3510,90),"deck","cross"..suffix)
-        route.exit=fixed(v(-s*3290,s*2910,-3400),v(1060,1250,95),"grate","exit"..suffix)
-        -- A switchback over the bridge end climbs the 6.5 m step to the
-        -- boiler door. Keep the keel gap alongside the cross open for casts.
-        fixed(v(-s*2520,s*1910,-3725),v(1460,640,86),"grate","incline"..suffix,{Pitch=-s*26.565})
-        fixed(v(-s*3400,s*1910,-3400),v(520,780,95),"deck","turn"..suffix)
-        fixed(v(-s*3290,s*3370,-2160),v(110,110,2480),"metalBeam",nil,nil,true)
-        fixed(v(-s*3290,s*2910,-3455),v(1080,1270,84),"cementDark")
-        fixed(v(-s*3290,s*2278,-3400),v(160,18,14),"oxide")
-        -- Subtle industrial route markers guiding players from suspended bridges onto both boiler switchbacks.
-        fixed(v(-s*1920,s*1910,-3940),v(220,24,16),"oxide")
-        fixed(v(-s*2960,s*1910,-3560),v(24,180,16),"oxide")
-        -- Clean cylindrical steel suspension hangers & concrete underside cradle anchoring cross & exit decks to keel.
-        for _,k in ipairs({-1,1}) do
-            fixed(v(s*2190,k*1580,-3410),v(120,120,1290),"metalBeam",nil,nil,true)
-            fixed(v(s*2190,k*915,-4110),v(870,220,120),"metalBlack")
-            fixed(v(s*2190+s*670,k*915,-4110),v(18,120,20),"oxide")
+        -- One line to follow: hoist, bridge, stair, turbine hall, steam shaft. The deck
+        -- across the keel joins both bridges and carries the ash lift (colossus_shafts).
+        local turn=s<0 and {Pitch=0,Yaw=180,Roll=0} or nil
+        local function piece(key,off,size,name)
+            local a=m.spawnPart(key,L.localToWorld(off,hp,hr),turn and L.composeRot(hr,turn) or hr,size,"grate",true)
+            m:attachToHull(a,off,turn)
+            m:registerActor(a,name..suffix,true,off,turn)
+            return a
         end
-        fixed(v(s*2190,0,-4155),v(1280,3440,145),"cementDark")
-        fixed(v(-s*3290,s*2440,-2780),v(110,110,1260),"metalBeam",nil,nil,true)
+        route.cross=piece("keelCross",v(s*2190,0,-4050),v(1330,2790,90),"cross")
+        route.stair=piece("keelStair",v(-s*2600,s*3966,-3352),v(700,2900,90),"stair")
         -- Sculpted beveled steel-and-concrete bottom-entry ore chute (replaces raw stretched coaming planks & sticks!).
         local cOff=v(s*5340,s*1900,-5810)
         local cTilt={Pitch=-s*13,Yaw=0,Roll=0}

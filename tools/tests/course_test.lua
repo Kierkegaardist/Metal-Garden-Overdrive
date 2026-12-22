@@ -918,6 +918,12 @@ do
             check("steam launches on grate",jet(0,150)==1650 and movement.mode==3)
             check("steam releases above lip",jet(0,3650)==-200)
             check("steam leaves neighbouring decks alone",jet(600,150)==-200)
+            local fwd=Loco.rotBasis(select(2,cm:getHullFrame()))
+            local function along() local q=movement.Velocity return (q.X-100)*fwd.X+q.Y*fwd.Y end
+            jet(430,150) local rim=along() jet(0,150) local mid=along()
+            check("the column draws you off its rim",rim<mid-20,rim-mid)
+            check("a rider who drifts past the rim is kept",jet(430,150)==1650 and jet(540,150)==1650)
+            check("but not one who leaves",jet(600,150)==-200 and jet(540,150)==-200)
             local initial=b.gear.rot.Pitch
             cm:tick(p,Col.origin,0.05,false,nil)
             check("gear rotates",math.abs(initial-b.gear.rot.Pitch)>1)
@@ -930,16 +936,14 @@ do
         for _,info in pairs(cm.tracked) do roles[info.role]=info end
         for _,side in ipairs({1,-1}) do
             local suffix=side==1 and "_fore" or "_aft"
-            for _,role in ipairs({"incline","turn","nave","truss","vent","rim","terrace","z4_bridge"}) do
+            for _,role in ipairs({"cross","stair","truss","vent","rim","terrace","z4_bridge"}) do
                 local info=roles[role..suffix]
                 check("attached "..role..suffix,info and info.isHullChild)
             end
-            local ramp=roles["incline"..suffix]
-            local tilt=math.rad(ramp.localRot.Pitch)
-            local mid=ramp.localOffset.Z+43/math.cos(tilt)
-            local rise=-side*730*math.sin(tilt)
-            check("bridge ramp toe"..suffix,math.abs(mid-rise-(-4050+45))<12)
-            check("bridge ramp landing"..suffix,math.abs(mid+rise-roles["turn"..suffix].localOffset.Z-47.5)<12)
+            -- The kit piece is cut to these numbers (authoring/colossus_kit.py build_keel_stair).
+            local stair,cross=roles["stair"..suffix],roles["cross"..suffix]
+            check("keel stair meets the bridge"..suffix,stair.localOffset.Z-653==cross.localOffset.Z+45 and stair.localOffset.X==-side*2600)
+            check("keel stair meets the steam shaft"..suffix,roles["vent"..suffix].localOffset.Z+50==stair.localOffset.Z+142)
             local city=cm.zone3.routes[side]
             for _,key in ipairs({"gangway","quay","yard","rampart","ruins","approach","crane","nest","perch"}) do
                 local a=city[key]
@@ -963,6 +967,63 @@ do
         end
         check("both towers serve summit",roles.summit.actor==cm.zone4.summit)
     end
+    -- Refuse shafts: a flap is a wall unless it is swinging, a lift lifts, a drop is survivable.
+    do
+        local S=require("colossus_shafts")
+        cm:reset(false)
+        local flaps=0
+        for _,s in ipairs(cm.shafts) do
+            for _,f in ipairs(s.flaps) do
+                flaps=flaps+1
+                check("flap rests shut and solid "..s.id,f.angle==f.shut and f.solid and cm.tracked[f.actor:GetAddress()]~=nil)
+            end
+        end
+        check("four lifts and drops, four hoppers, one kind of flap",#cm.shafts==8 and flaps==12,flaps)
+        for _,s in ipairs(cm.shafts) do
+            for _,fps in ipairs({30,144}) do
+                S.reset(cm)
+                local movement={Velocity=W.v(0,0,0),SetMovementMode=function(self,n) self.mode=n end}
+                local pp=setmetatable({CharacterMovement=movement},{__index=p})
+                local dt=1/fps
+                cm.lastDeckOrigin,cm.lastDeckRot=cm:getHullFrame()
+                -- a rider starts a little off centre and is carried by nothing but the shaft
+                local q=W.v(s.x+90,s.y-90,s.kind=="up" and s.floor+S.HALF or 40+S.HALF)
+                local fastest,wide,lidOpen,t=0,0,nil,0
+                local left=false
+                while t<8 do
+                    S.tick(cm,pp,cm:getDeckPoint(q),dt,nil)
+                    if not s.riding and left then break end
+                    if s.riding then left=true end
+                    local z=q.Z-S.HALF
+                    for _,f in ipairs(s.flaps) do
+                        if f.lid and s.kind=="up" and lidOpen==nil and z>f.off.Z-230 then lidOpen=f.angle/f.open end
+                        if f.angle~=f.shut and f.angle~=f.open and f.solid then fastest=1e9 end
+                    end
+                    if s.kind=="down" then movement.Velocity.Z=movement.Velocity.Z-1225*dt end
+                    local local_=Loco.worldToLocal(movement.Velocity,W.v(0,0,0),select(2,cm:getHullFrame()))
+                    q=W.v(q.X+local_.X*dt,q.Y+local_.Y*dt,q.Z+local_.Z*dt)
+                    fastest=math.max(fastest,math.abs(local_.Z))
+                    if s.riding and t>1 then wide=math.max(wide,math.abs(q.X-s.x),math.abs(q.Y-s.y)) end
+                    t=t+dt
+                end
+                local tag=" "..s.id.." @"..fps
+                check("rider leaves the shaft"..tag,left and t<5,t)
+                check("rider is drawn to the middle"..tag,wide<30,wide)
+                if s.kind=="up" then
+                    check("lift speed"..tag,fastest<=S.LIFT+30 and fastest>1200,fastest)
+                    check("lid is out of the way in time"..tag,lidOpen and lidOpen>.9,lidOpen)
+                    check("thrown clear at the top"..tag,q.Z-S.HALF>=s.top and movement.Velocity.Z>0)
+                else
+                    check("drop is braked"..tag,fastest<=S.FALL+1225*dt+1,fastest)
+                end
+            end
+        end
+        S.reset(cm)
+        for i=1,120 do S.tick(cm,p,cm:getDeckPoint(W.v(0,0,9000)),1/60,nil) end
+        local shut=true
+        for _,s in ipairs(cm.shafts) do for _,f in ipairs(s.flaps) do shut=shut and f.solid and f.angle==f.shut end end
+        check("flaps stay shut and solid with nobody near",shut)
+    end
     -- Exercise the real Zone 1 movers over one entire counterweight cycle,
     -- including kneeling. Verify local anchors, stop alignment and deck speed.
     local lift=cm.zone.hoist.actor
@@ -973,7 +1034,7 @@ do
     end
     for _,side in ipairs({1,-1}) do
         local route=cm.zone.routes[side]
-        for _,actor in ipairs({route.cross,route.exit,route.chute,route.stirrup,route.bridge.actor,route.hoist.actor}) do
+        for _,actor in ipairs({route.cross,route.stair,route.chute,route.stirrup,route.bridge.actor,route.hoist.actor}) do
             check("zone1 grappleable moving base",not cm:stableFloor(actor) and cm:mount(actor,nil,actor.pos)~=nil)
         end
     end
@@ -1164,6 +1225,9 @@ do
                         local top=0 for i,id in ipairs(pg.order) do if pg.lids[id].struck then top=math.max(top,Vents.column(pg.age,i)) end end
                         out.live=top>0 end,stub)
                     for _,lid in ipairs(pg.lids) do
+                        -- A lid that moves must never be able to shove the player.
+                        if lid.solid and lid.angle~=(out["a"..lid.x] or 0) and lid.angle~=0 then out.shove=true end
+                        out["a"..lid.x]=lid.angle
                         if lid.blown and not out[lid.x] then out[lid.x]=true out.order[#out.order+1]=lid.x out.first=out.first or pg.age end
                     end
                     if pg.phase=="purge" then out.fired=true elseif out.fired then break end
@@ -1177,6 +1241,9 @@ do
                 check("pressure runs toward the player",on.order[1]==650 and on.order[3]==1750)
                 check("lids warn before the first blow",on.first>=Vents.WARN)
                 check("vents finish shut",on.phase=="idle")
+                check("a swinging lid is never solid",not on.shove)
+                for _=1,120 do Vents.tick(cm,m5Player,pg,cm:getDeckPoint(W.v(0,0,0)),W.v(0,0,0),1/60,false,function() return false end,function() end,{strikeDefenders=function() return 0 end}) end
+                check("a shut lid is deck again",pg.lids[1].solid and pg.lids[2].solid and pg.lids[3].solid)
                 local back=runVents(pg,function() return W.v(700,2630,440) end,1/60)
                 check("and turns round for a player at the near end",back.order[1]==1750 and back.order[3]==650)
                 check("the deck between lids is safe",runVents(pg,function() return W.v(925,2630,440) end,1/60).hits==0)

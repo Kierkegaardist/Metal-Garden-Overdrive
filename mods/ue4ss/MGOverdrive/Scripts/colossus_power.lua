@@ -92,8 +92,8 @@ function Power.build(m,p,classes)
     local hung=false
     for key,off in pairs(Power.DRESS) do
         if classes[key] then
-            local a=m.spawnTransient(key,L.localToWorld(off,hp,hr),hr,nil,"iron",false)
-            if W.valid(a) then ride(a) hung=true end
+            local a=m.spawnTransient(key,L.localToWorld(off,hp,hr),hr,nil,"iron")
+            if W.valid(a) then ride(a) hung=true m:registerActor(a,"dress",true,off) end
         end
     end
     if not hung then return end
@@ -114,8 +114,9 @@ function Power.build(m,p,classes)
         local class,spots,circuit=d[2],d[3],d[4]
         if classes[class] and spots and W.valid(deck) then
             local at,rot=deck:K2_GetActorLocation(),deck:K2_GetActorRotation()
-            local a=m.spawnTransient(class,at,rot,nil,"iron",false)
+            local a=m.spawnTransient(class,at,rot,nil,"iron")
             if W.valid(a) then
+                m:registerActor(a,"dress",false)
                 m.fxActors[#m.fxActors+1]=a
                 a:K2_AttachToActor(deck,FName("None"),1,1,1,false)
                 for _,s in ipairs(spots) do

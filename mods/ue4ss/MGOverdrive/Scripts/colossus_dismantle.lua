@@ -108,8 +108,9 @@ function D.build(m,p,fixed)
         if m.frameKit then
             local hp,hr=m:getHullFrame()
             local rot={Yaw=spec.off.Y<0 and 90 or -90,Pitch=0,Roll=0}
-            local frame=count(m.spawnPart("frame",m:getDeckPoint(spec.off),L.composeRot(hr,rot),nil,"iron",false))
+            local frame=count(m.spawnPart("frame",m:getDeckPoint(spec.off),L.composeRot(hr,rot),nil,"iron"))
             m:attachToHull(frame,spec.off,rot)
+            m:registerActor(frame,"frame_"..spec.id,true,spec.off,rot)
             frame:SetActorScale3D(v(math.abs(spec.coverOff.Y-spec.off.Y)/230,spec.coverSize.X/380,
                 (spec.off.Z-(spec.pinOff and 350 or 800))/260))
         else
@@ -207,7 +208,7 @@ local function actuate(m,sys)
         local travel=u*u*(3-2*u)
         local tail=math.max(0,t-1)
         angle=sys.fromAngle+(156-sys.fromAngle)*travel+15*math.sin(5*tail)*math.exp(-3.6*tail)
-        if t>=3 then angle=156 sys.openAt=nil end
+        if t>=3 then angle=156 sys.openAt=nil enableCol(sys.cover,true) end -- at rest it is a door again
     elseif sys.coverOpen then
         angle=156
     else
@@ -315,6 +316,7 @@ function D.destroySystem(p,m,sys,source)
     hide(sys.core,true)
     enableCol(sys.core,false)
     hide(sys.beacon,true)
+    enableCol(sys.beacon,false)
     dm.broken=dm.broken+1
     dm.order[#dm.order+1]=sys.id
     dm.splits=dm.splits or {}
@@ -598,6 +600,7 @@ function D.reset(m)
             enableCol(sys.pin,true)
         end
         hide(sys.beacon,false)
+        enableCol(sys.beacon,true)
     end
     for _,sh in ipairs(dm.shutters) do
         sh.open=false

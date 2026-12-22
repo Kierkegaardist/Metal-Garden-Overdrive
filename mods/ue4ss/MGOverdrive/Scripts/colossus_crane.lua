@@ -15,7 +15,7 @@ local v,add,len=W.v,W.add,W.len
 
 local Crane={}
 
-Crane.PIVOT=v(2500,2745,2050)      -- off the inboard face of the tower pier
+Crane.PIVOT=v(2500,2745,2050)      -- in the machinery bay of the quay arch
 Crane.RADIUS=1550                  -- length of the jib mesh
 Crane.TOP=1900                     -- underside of the trolley
 Crane.CHAIN=1397                   -- drum skims 18 cm over the deck (Z=350)
@@ -32,9 +32,9 @@ Crane.RECOVER=1.6
 Crane.COOLDOWN=5.0
 Crane.DAMAGE=26
 Crane.BREAK=1200                   -- drum speed needed to tear armour open
-Crane.ZONE={x={450,2300},y={2150,3200},z={300,900}}
+Crane.ZONE={x={450,2300},y={2150,3100},z={300,900}}
 
-local PYLON={off=v(3200,2950,1000),size=v(160,160,1300)}
+local PYLON={off=v(3730,3070,1000),size=v(160,160,1300)}
 
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function ease(t) t=clamp(t,0,1) return t*t*(3-2*t) end
@@ -48,7 +48,7 @@ function Crane.build(m,p,s,tag,keep,fixed,countActor)
         or keep(W.box(p,wp,v(1550,180,180),"rust5",true,false,hr)))
     m:registerActor(jib,"crane_arm"..tag,false)
     local cr={id="crane"..tag,side=s,pivotOff=pivotOff,radius=Crane.RADIUS,actor=jib}
-    -- Shelf that carries the kingpin, let into the pier.
+    -- Shelf that carries the kingpin, let into the back wall of the bay.
     countActor(fixed(v(s*2610,s*2745,1903),v(480,300,70),"metalBlack",nil,nil,false,"JibSeat"))
     local at=v(s*1700,s*2745,1500)
     cr.trolley=countActor(fixed(at,v(170,190,60),"metalBlack"))

@@ -43,6 +43,14 @@ end
 local function tracked(m,actor)
     return W.valid(actor) and actor.GetAddress and m.tracked[actor:GetAddress()]~=nil
 end
+-- The light starts deep in the prow, so its own housing never stops it.
+local function socket(m,b,p)
+    local list={p}
+    for _,a in ipairs({b.eyeActor or false,m.prow or false,m.leaves and m.leaves[1].actor or false,m.leaves and m.leaves[2].actor or false}) do
+        if a and W.valid(a) then list[#list+1]=a end
+    end
+    return list
+end
 -- Spill on the rim. The glass itself is lit in Colossus:showDial from eyeHeat.
 local function glow(b,intensity)
     local c=W.valid(b.eyeLight) and b.eyeLight.PointLightComponent
@@ -85,7 +93,7 @@ function Eye.strike(m,b,p,from,to)
         if reach>0 and reach<=range then range,water=reach,true end
     end
     local finish=add(from,dir,range)
-    local pt,normal,actor=W.hit(p,from,add(finish,dir,20),b.eyeActor)
+    local pt,normal,actor=W.hit(p,from,add(finish,dir,20),nil,socket(m,b,p))
     if pt then
         return {pos=W.copy(pt),normal=normal or v(0,0,1),actor=actor,water=math.abs(pt.Z-sea)<40}
     end
@@ -151,6 +159,10 @@ function Eye.build(m,p,b,fixed,track)
             b.eyeInfo=info
         end
         b.eyeActor=target
+        if m.prow then m:alias(m.prow,function(q)
+            local d=add(q,v(Eye.OFF.X-6600,Eye.OFF.Y,Eye.OFF.Z),-1)
+            return d.X>-260 and len(d)<540
+        end,function() return target end) end
         if target.StaticMeshComponent and target.StaticMeshComponent.SetCastShadow then target.StaticMeshComponent:SetCastShadow(false) end
         b.actorCount=b.actorCount+1
     end
@@ -389,7 +401,7 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
         b.eyeAge=b.eyeAge+dt
         local cd=b.act>=3 and ACTIVE_COOLDOWN.angry or ACTIVE_COOLDOWN.calm
         local ready=b.eyeAge>=math.min(b.eyeCooldown,cd)
-        local clear=seen and (ready or not b.bowTaught) and not W.hit(p,from,pos,b.eyeActor)
+        local clear=seen and (ready or not b.bowTaught) and not W.hit(p,from,pos,nil,socket(m,b,p))
         if clear and not b.bowTaught then
             b.lookAt=now
             b.lookFrom=b.lookFrom or now
@@ -405,7 +417,7 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
     elseif b.eyePhase=="charge" then
         if not b.eyePath then
             -- It only hunts what it can see. Once locked it no longer needs to.
-            if not seen or W.hit(p,from,pos,b.eyeActor) then
+            if not seen or W.hit(p,from,pos,nil,socket(m,b,p)) then
                 b.eyeLost=(b.eyeLost or 0)+dt
                 if not seen or b.eyeLost>=0.25 then
                     b.threat=nil

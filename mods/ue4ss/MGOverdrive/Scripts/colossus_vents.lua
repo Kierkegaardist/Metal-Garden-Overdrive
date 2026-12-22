@@ -59,6 +59,14 @@ local function jet(m,p,pg,off,key,scale,rate)
     W.jet(p,key,add(m:getDeckPoint(off),pg.drift or v(0,0,0),0.22),scale,rate)
 end
 
+-- A lid is solid while it lies or hangs still. One that is knocking or swinging must
+-- not shove whoever stands on it: the steam is the attack, not the steel.
+local function solid(lid,on)
+    if lid.solid==on then return end
+    lid.solid=on
+    if W.valid(lid.actor) and lid.actor.SetActorEnableCollision then lid.actor:SetActorEnableCollision(on) end
+end
+
 function Vents.reset(pg)
     pg.lastDeck,pg.drift=nil,nil
     burn(pg,nil,0,0)
@@ -68,6 +76,7 @@ function Vents.reset(pg)
     for _,lid in ipairs(pg.lids) do
         lid.angle,lid.struck,lid.fxAt,lid.crew,lid.blown=0,false,0,0,false
         Vents.pose(pg,lid)
+        solid(lid,true)
     end
 end
 
@@ -107,6 +116,7 @@ end
 local function settle(pg,lid,target,dt,rate)
     local angle=lid.angle+(target-lid.angle)*(1-math.exp(-dt*rate))
     if math.abs(angle-target)<0.05 then angle=target end
+    solid(lid,angle==target and target<90)
     if angle~=lid.angle then lid.angle=angle Vents.pose(pg,lid) end
 end
 
@@ -157,6 +167,7 @@ function Vents.tick(m,p,pg,pos,q,dt,ruptured,claim,hurt,H)
                 local u=clamp(rattle/(Vents.WARN+(i-1)*(Vents.GAP-Vents.TRAVEL)),0,1)
                 lid.angle=(2+9*u*u)*math.abs(math.sin(rattle*(13+9*u)))
                 Vents.pose(pg,lid)
+                solid(lid,false)
                 if not lit then lit=true burn(pg,lid,25,1500*u*lid.angle,Vents.SIZE.Y/2+30) end
                 if m.time>=lid.fxAt then
                     lid.fxAt=m.time+0.3-0.12*u

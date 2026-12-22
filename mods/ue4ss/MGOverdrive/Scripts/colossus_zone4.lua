@@ -5,7 +5,7 @@
 -- arches onto a summit belfry deck capping the Crown kit
 -- (crown footprint x -2815..2015, y +-2205, top <= 6344).
 -- Every piece rides the hull root through native attachments: zero movers.
--- Roleless pieces are decor without collision; walkable pieces carry a role.
+-- Everything drawn is solid. Only flat paint is not.
 local W=require("world")
 local L=require("colossus_loco")
 local v=W.v
@@ -92,8 +92,10 @@ function Z.build(m,p,keep,fixed)
             local tRot=s==-1 and {Pitch=0,Yaw=180,Roll=0} or nil
             local tWp=L.localToWorld(tOff,hp,hr)
             local tWr=tRot and L.composeRot(hr,tRot) or hr
-            local tower=m.spawnPart("tower",tWp,tWr,v(2200,4800,8200),"cement",false)
+            local tower=m.spawnPart("tower",tWp,tWr,v(2200,4800,8200),"cement")
             m:attachToHull(tower,tOff,tRot)
+            m:registerActor(tower,"z4_tower"..suffix,true,tOff,tRot)
+            route.tower=tower
             zone.count=zone.count+1
         end
         lamp(v(xc,0,Z.PADS[3]+600),4200,11500)
@@ -107,8 +109,11 @@ function Z.build(m,p,keep,fixed)
         local hp,hr=m:getHullFrame()
         local bOff=v(S.x,S.y,sTop)
         local bWp=L.localToWorld(bOff,hp,hr)
-        zone.spire=m.spawnPart("belfry",bWp,hr,v(2500,2900,4200),"cement",false)
+        zone.spire=m.spawnPart("belfry",bWp,hr,v(2500,2900,4200),"cement")
         m:attachToHull(zone.spire,bOff,nil)
+        m:registerActor(zone.spire,"z4_belfry",true,bOff)
+        -- The bell and its clapper are cast into this mesh. A hit on the bronze is a hit on the bell.
+        m:alias(zone.spire,function(q) return q.Z>1800 and q.Z<3240 and q.X*q.X+q.Y*q.Y<860^2 end,function() return zone.summitBell end)
         zone.count=zone.count+1
     end
     zone.summitLamp=lamp(v(S.x,S.y,sTop+1350),5600,14000)

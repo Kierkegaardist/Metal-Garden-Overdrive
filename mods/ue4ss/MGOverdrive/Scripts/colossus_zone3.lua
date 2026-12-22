@@ -54,7 +54,7 @@ function Z.build(m,p,keep,fixed)
             local cz=(z0+z1)/2-math.cos(pitch)*t/2
             return put(cx,y,cz,v(len,w,t),mat,role,{Pitch=math.deg(pitch)})
         end
-        -- Non-solid zip cable between two local (pre-mirror) points.
+        -- Zip cable between two local (pre-mirror) points.
         local function cable(a,b,width)
             local dx,dy,dz=b.X-a.X,b.Y-a.Y,b.Z-a.Z
             local len=math.sqrt(dx*dx+dy*dy+dz*dz)
@@ -76,27 +76,37 @@ function Z.build(m,p,keep,fixed)
             count=count+1
             local wp=L.localToWorld(at(x,y,z),hp,hr)
             local wr=tilt and L.composeRot(hr,{Pitch=s*(tilt.Pitch or 0),Yaw=(tilt.Yaw or 0)+(s==-1 and 180 or 0),Roll=tilt.Roll or 0}) or hr
-            local a=keep(W.mesh(p,key,wp,scale,wr,false))
+            local soft=key:find("^ivy") or key:find("^moss") or key:find("^shrub") or key:find("^cypress")
+            local a=keep(W.mesh(p,key,wp,scale,wr,not soft))
             if W.valid(a) and a.K2_AttachToActor then
                 a:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
             end
+            if not soft then m:registerActor(a,"prop_"..key,true,at(x,y,z)) end
             return a
         end
 
         -- 1. Gangway off the Zone 2 rim (y 4435..5765, top 350) onto the quay.
-        route.gangway=put(0,3792,300,v(760,1285,100),"grate","z3gangway")
+        route.gangway=put(250,3792,300,v(620,1285,100),"grate","z3gangway")
         for _,k in ipairs({-1,1}) do
-            put(k*360,3792,410,v(36,1285,120),"metalBlack")
+            put(250+k*292,3792,410,v(36,1285,120),"metalBlack")
         end
-        put(0,3792,352,v(42,1200,8),"stripes")
+        put(250,3792,352,v(42,1200,8),"stripes")
 
         -- 2. Lower tier: outboard quay and the crane yard, crisp Breakwater concrete monoliths.
         route.quay=plinth(-380,4900,2200,3150,T1,"cementLight","z3quay")
-        route.yard=plinth(2760,4900,-800,2200,T1,"cementLight","z3yard")
+        -- Poured round the mouth of the ash lift (colossus_shafts), x 3100..3500, y 840..1280.
+        route.yard=plinth(3514,4900,-800,2200,T1,"cementLight","z3yard")
+        plinth(2760,3514,-800,826,T1,"cementLight","z3yard_in")
+        plinth(2760,3514,1294,2200,T1,"cementLight","z3yard_out")
+        plinth(2760,3086,826,1294,T1,"cementLight")
+        -- Low road: from the bare roof beside the refuse drop back up to the yard.
+        ramp(5640,0,4900,T1,1010,700,60,"grate","z3step")
         put(3830,2200,T1+4,v(2140,90,10),"stripes")
 
         -- 3. Ruin terrace, reached by a broad outboard cement ramp off the yard.
-        route.rampart=ramp(2760,T1,4300,T2,-1950,2300,800,"cementLight","z3ramp")
+        -- Level ground first, wide enough to walk round the tower leg.
+        plinth(2760,3300,-3100,-800,T1,"cementLight","z3apron")
+        route.rampart=ramp(3300,T1,4300,T2,-1950,2300,800,"cementLight","z3ramp")
         route.ruins=plinth(4300,6300,-3100,-800,T2,"cementMoss","z3ruins")
         put(5300,-860,T2+5,v(2000,110,12),"stripes")
         -- Ruins: clean weathered Breakwater concrete parapet, leaning stub, fallen column, heaved slab.
@@ -108,7 +118,10 @@ function Z.build(m,p,keep,fixed)
         -- 4. Crown approach: elevated grate ramp from the ruin terrace to the
         -- interface landing. Rises 700 over 2100 (18.4 deg).
         route.approach=ramp(5800,T2,3700,LAND_TOP,-25,1550,120,"grate","z3approach")
+        -- Turn onto it from a deck of its own at the ruin's edge.
+        put(6060,-25,T2-60,v(520,1550,120),"grate","z3turn")
         put(5750,0,(T2-60)/2,v(300,300,T2-60),"cementDark","z3pier")
+        put(6160,0,(T2-120)/2,v(240,300,T2-120),"cementDark","z3pier2")
         local mid=(T2+LAND_TOP)/2
         put(4750,-25,mid+4,v(2230,48,10),"stripes",nil,{Pitch=-math.deg(math.atan((LAND_TOP-T2)/2100))})
 
@@ -121,8 +134,9 @@ function Z.build(m,p,keep,fixed)
             local fRot=s==-1 and {Pitch=0,Yaw=180,Roll=0} or nil
             local fWp=L.localToWorld(fOff,hp,hr)
             local fWr=fRot and L.composeRot(hr,fRot) or hr
-            local tf=m.spawnPart("terraceFrame",fWp,fWr,v(800,1500,1100),"cement",false)
+            local tf=m.spawnPart("terraceFrame",fWp,fWr,v(800,1500,1100),"cement")
             m:attachToHull(tf,fOff,fRot)
+            m:registerActor(tf,"z3frame"..suffix,true,fOff,fRot)
             count=count+1
         else
             for _,k in ipairs({-1,1}) do
@@ -175,25 +189,27 @@ function Z.build(m,p,keep,fixed)
         end
 
         -- 8. Grapple perch on the quay, linked by cables to nest, crane and landing.
-        put(3200,2950,1000,v(160,160,1300),"metalAged","z3pylon")
-        route.perch=put(3200,2950,1690,v(400,400,80),"deck","z3perch")
-        put(3200,2950,1734,v(140,24,8),"oxide")
-        cable(v(3200,2950,1720),v(4500,2700,2740))
+        -- Outboard of the citadel tower, where the platform stands in clear air.
+        put(3730,3070,1000,v(160,160,1300),"metalAged","z3pylon")
+        route.perch=put(3730,3090,1690,v(400,400,80),"deck","z3perch")
+        put(3730,3090,1734,v(140,24,8),"oxide")
+        cable(v(3730,3090,1720),v(4500,3080,2740))
         cable(v(4500,2250,2700),v(4700,1700,2390))
         cable(v(3000,1700,2270),v(3000,750,LAND_TOP+20))
 
-        -- 9. Authentic Metal Garden industrial & overgrown coastal fortress dressing (non-solid, native hull attachment).
+        -- 9. Authentic Metal Garden industrial & overgrown coastal fortress dressing (leaves are soft, the rest is solid).
         prop("pipeComplex",4250,2700,1150,v(0.36,0.36,1.05))
         prop("beaconMesh",4820,2980,2780,v(2.4,2.4,2.2))
         prop("chimney",6020,-2680,T2,v(2.4,2.4,2.4))
         prop("chimney2",2950,2850,T1,v(1.8,1.8,1.9),{Yaw=90})
         prop("engine",4450,820,T1,v(0.46,0.42,0.62),{Yaw=90})
-        prop("antenna",4500,3050,2820,v(0.85,0.85,0.85))
-        prop("ventBase",3250,2550,T1,v(0.85,0.85,0.85))
+        -- Signal mast. The stock antenna has no body, so this one is built from steel you can touch.
+        put(4500,3050,3130,v(26,26,620),"metalAged","z3mast")
+        put(4500,3050,3300,v(230,14,14),"metalAged","z3mast")
+        put(4500,3050,3390,v(140,14,14),"metalAged","z3mast")
+        prop("ventBase",3330,3020,T1,v(0.85,0.85,0.85))
         prop("bunkerVent",4860,2650,T1+60,v(0.75,0.75,0.75),{Yaw=180})
-        prop("bunkerWires",4180,2700,T1+30,v(0.45,0.45,0.45),{Yaw=90})
-        prop("mechaEngine",5350,-2520,T2,v(0.55,0.55,0.55),{Yaw=180})
-        prop("cargoPod",4560,1520,T1,v(0.75,0.75,0.75),{Yaw=18})
+        prop("cargoPod",4690,1540,T1,v(0.75,0.75,0.75),{Yaw=18})
         -- Authentic Metal Garden industrial framing (overhead crane work-light hood, yard safety fence & ruin arch!).
         prop("lightHood",3850,1650,2220,v(1.8,1.8,1.8),{Yaw=0})
         prop("bunkerFence",4760, 950,T1,v(1.15,1.15,1.15),{Yaw=90})

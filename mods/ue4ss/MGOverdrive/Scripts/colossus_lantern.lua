@@ -65,6 +65,7 @@ function Lantern.build(m,p,keep)
         la.info.kind="lantern"
         la.info.hp,la.info.maxHp=Lantern.HP,Lantern.HP
         la.target=target
+        if m.lens then m:alias(m.lens,function() return true end,function() return target end) end
     end
     if m.spawnTransient and m.fxClass and next(m.fxClass) then
         for i=1,Lantern.SHELLS do
@@ -209,7 +210,7 @@ local function sees(m,p,la,from,pos)
     if (m.time or 0)>=(la.lookAt or 0) then
         la.lookAt=(m.time or 0)+.16
         local dir=unit(add(pos,from,-1))
-        la.clear=not W.hit(p,add(from,dir,1300),add(pos,v(0,0,40)),la.target)
+        la.clear=not W.hit(p,add(from,dir,1300),add(pos,v(0,0,40)),nil,{p,la.target,m.lens})
     end
     return la.clear
 end

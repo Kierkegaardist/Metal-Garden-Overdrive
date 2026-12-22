@@ -12,20 +12,28 @@
 - **350 working lamps,** pipe runs, chains and cables on every deck. Break a system and its circuit goes dark. Shoot a lamp and it stays out.
 - **The Keel Bell takes the lights with it.** Each hammer blow drags every lamp on the ship down, deeper each time, while the hatches open on beds of coals that burn brighter with every beat. Then it goes black and the lids slam. You can count it whichever way you face.
 - **A real underside.** The hull you cross the bay under has frames, pipe trunks, ash doors over the furnaces, chains and floodlights. So does every landing, catwalk, hoist and chute you hook past on the way up, and the lamps on the moving ones move with them. The boiler shafts have steam mains, valve wheels and gauges. Every beam on the ship is riveted steel instead of a stretched block.
+- **What you see is what stops you.** The ship's solid shapes are now cut from the pieces you see. Walls hold, gaps are gaps, and the pipes, rails and lamp posts are solid too. Foliage is still soft.
+- **A belly you can read.** The way through is one line: hoist, cross deck, level bridge, wide stair, turbine hall, steam shaft. Ochre arrows and frames mark it, and the same ochre means "way through" everywhere on the ship.
+- **Refuse shafts.** Eight chutes with hinged flaps. The ash lift blows you from the cross deck up into the crane yard, hoppers on the upper leg landings throw you over the parapet, and trapdoors on the roof drop you back to the ore chutes.
+- **The quay crane has its own bay.** Its boom, chain and drum used to pass through the arch it hung from.
+- **The steam shaft holds on to you.** It draws you off its rim, so a sway of the ship no longer drops you.
 - **Living air and water.** Smoke that thickens with the engines, water sheeting off lifted feet, gulls that scatter, wounds that burn for the rest of the fight.
-- The custom package is smaller than before (68 MB, was 69 MB).
+- The custom package is 74 MB (was 69 MB).
 - **Fixed a rare crash at the main menu.** The mod ran a menu timer on the wrong thread. This is the crash older builds had too.
 
 ## Known problems
 
+- The first swing from the rear knee to the keel can hang you up against the leg. Jump clear and cast again.
 - No human playtest yet. All checks are automated runs plus screenshots.
 - The collapse can drop a frame or two (30 to 45 ms) as each big part breaks away.
 
 ## Checks
 
-- 1,543 offline Lua 5.4 checks (1,341 course + 202 unit), 0 failures.
+- 1,637 offline Lua 5.4 checks (1,435 course + 202 unit), 0 failures.
 - Live automated runs of the boss, collapse, finale, anchor, Shake and Lantern exited cleanly with the real save untouched.
-- 14.1 ms a frame at the 144 cap on the test PC. The 30 and 60 caps hold.
+- Scripted runs climb from the beach to the summit on both sides of the ship with no teleports. All eight shafts were walked into and ridden.
+- 0.17% of the drawn surface has nothing solid within reach, measured over 285,000 square metres of ship.
+- 14.5 ms a frame at the 144 cap on the test PC. The 30 and 60 caps hold.
 
 ---
 

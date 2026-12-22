@@ -4,6 +4,7 @@
 local W=require("world")
 local coast=require("spillway")
 local Boilers=require("colossus_zone2")
+local Shafts=require("colossus_shafts")
 local Zone=require("colossus_zone1")
 local Hazards=require("colossus_hazards")
 local Crew=require("colossus_crew")
@@ -43,6 +44,12 @@ local BP_NAMES={
     lower="BP_Colossus_LegLower",
     upper="BP_Colossus_LegUpper",
     hull="BP_Colossus_HullBay",
+    hullShafts="BP_Colossus_HullShafts",
+    keelCross="BP_Colossus_KeelCross",
+    keelStair="BP_Colossus_KeelStair",
+    hopperDeck="BP_Colossus_HopperDeck",
+    flap="BP_Colossus_ShaftFlap",
+    craneArch="BP_Colossus_CraneArch",
     arch="BP_Colossus_RibArch",
     crown="BP_Colossus_CathedralCrown",
     shutter="BP_Colossus_CrownShutter",
@@ -109,6 +116,9 @@ local SLOT_MATERIALS={
     RamPaint="MI_IndustrialStripes_01",
     FurnaceEmber="MI_Emissive_Orange",
 }
+-- Painted marks lie flat on a deck. Everything else that is drawn is solid.
+local WAYS={hullShafts=true,keelCross=true,keelStair=true,hopperDeck=true,flap=true,bridgeMesh=true,hoistMesh=true,oreChute=true}
+local PAINT={oxide=true,stripes=true,amber=true}
 local WARM_FURNACE={R=1.0,G=0.38,B=0.08,A=1}
 local WORK_SODIUM={R=1.0,G=0.34,B=0.03,A=1}
 
@@ -328,6 +338,13 @@ local function applySlotMaterials(actor,key,m)
                         mid:SetVectorParameterValue(FName("Color Tint"),{R=4,G=3.65,B=2.6,A=1})
                         paint=mid
                     end
+                elseif name=="CatchPaint" and WAYS[key] then
+                    -- Worn ochre, one shared material: this colour only ever marks a way through.
+                    if not W.valid(m.wayPaint) then
+                        m.wayPaint=c:CreateDynamicMaterialInstance(i,paint,FName("None"))
+                        if W.valid(m.wayPaint) then m.wayPaint:SetVectorParameterValue(FName("Color Tint"),{R=.92,G=.50,B=.11,A=1}) end
+                    end
+                    if W.valid(m.wayPaint) then paint=m.wayPaint end
                 end
                 if not (name=="FurnaceEmber" and Power.bind(m,actor,c,i,key,paint)) then c:SetMaterial(i,paint) end
                 bound=bound+1
@@ -716,6 +733,29 @@ function Colossus:onSlam(p,pos,radius,damage)
     return hits
 end
 
+-- Weak points are cast into bigger meshes. A shot that lands on the drawn lens,
+-- brake or bell counts for the part it belongs to, whichever skin stopped it.
+function Colossus:alias(actor,inside,target)
+    if not W.valid(actor) then return end
+    local id=actor:GetAddress()
+    self.aliases=self.aliases or {}
+    self.aliases[id]=self.aliases[id] or {}
+    table.insert(self.aliases[id],{inside=inside,target=target})
+end
+function Colossus:resolve(actor,point)
+    local list=point and self.aliases and W.valid(actor) and self.aliases[actor:GetAddress()]
+    if not list then return actor end
+    local r=actor:K2_GetActorRotation()
+    local q=Loco.worldToLocal(point,W.copy(actor:K2_GetActorLocation()),{Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll})
+    for _,a in ipairs(list) do
+        if a.inside(q) then
+            local t=a.target()
+            if W.valid(t) then return t end
+        end
+    end
+    return actor
+end
+
 -- Each leg has two independent sacrificial caps. Both must fail on the same
 -- strut to open a boarding window. One window per leg until course reset.
 function Colossus:isTarget(actor)
@@ -731,6 +771,7 @@ end
 function Colossus:traceBell(p,eye,dir)
     if self.impervious or not self.zone4 then return end
     local point,_,actor,comp=W.hit(p,eye,W.add(eye,dir,5600))
+    actor=self:resolve(actor,point)
     local part=W.valid(actor) and self.tracked[actor:GetAddress()]
     if part and part.kind=="summit_bell" then return point,actor,comp end
 end
@@ -809,6 +850,7 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
     if Warden.isActor(self,actor) then
         return Warden.hit(p,self,actor,damage,weapon,point,eye,charge,component)
     end
+    actor=self:resolve(actor,point)
     local id=actor:GetAddress()
     if self.shields and self.shields[id] then
         return Crew.hitShield(p,self,actor,damage,weapon,point,eye,charge)
@@ -981,12 +1023,13 @@ function Colossus:applyTransforms(teleport)
                 if a.SetActorEnableCollision then a:SetActorEnableCollision(not gone) end
             end
             z.summitBell:SetActorHiddenInGame(gone)
-            for _,a in ipairs(z.collars) do a:SetActorHiddenInGame(gone) end
+            for _,a in ipairs(z.collars) do a:SetActorHiddenInGame(gone) a:SetActorEnableCollision(not gone) end
         end
         local left=math.max(0,(self.summitBellAt or 0)-self.time)
         local lit=left==0 and not gone and not self.impervious
         if lit~=z.bandLit or teleport then
             z.readyBand:SetActorHiddenInGame(not lit)
+            z.readyBand:SetActorEnableCollision(lit)
             z.bandLit=lit
         end
         if left>0 or z.swinging or teleport then
@@ -1032,6 +1075,7 @@ function Colossus:applyTransforms(teleport)
         local gone=self.collapse and (self.collapse.beat or 0)>=1 or false
         if gone~=self.lensHidden then
             self.lens:SetActorHiddenInGame(gone)
+            self.lens:SetActorEnableCollision(not gone)
             self.lensHidden=gone
         end
         if not gone then
@@ -1143,6 +1187,7 @@ function Colossus:reset(cycleConfig)
         end
     end
     Boilers.reset(self)
+    Shafts.reset(self)
     Hazards.reset(self)
     Crew.resetGarrisons(self)
     Dismantle.reset(self)
@@ -1208,8 +1253,10 @@ function Colossus:clear()
     self.zone3=nil
     self.zone4=nil
     self.boilers=nil
+    self.shafts=nil
     self.zone=nil
     self.tracked={}
+    self.aliases=nil
     self.hullChildren={}
     self.legActors={}
     self.circuits=nil
@@ -1380,6 +1427,7 @@ function Colossus:tick(p,pos,dt,ground,runState)
 
     Atmosphere.tick(p,self,pos,dt)
     Boilers.tick(self,p,pos,dt,runState)
+    Shafts.tick(self,p,pos,dt,runState)
     if self.impervious then
         Hazards.tickScenery(self,p,pos,dt)
     else
@@ -1581,21 +1629,22 @@ function C.build(p,f)
     -- 2. Attached Superstructure (Fore/Aft Hull Bays = 132 m deck, Sculpted Prow & Stern,
     --    4 Armored Hip Sponsons, 4 Swept Rib Arches, Crown Cathedral, 8 Anchor Chains)
     local hullSpecs={
-        {key="hull",off=v( 4400,0,0),role="hull_fore",ps=v(4400,6800,2800),mat="deck"},
-        {key="hull",off=v(-4400,0,0),role="hull_aft", ps=v(4400,6800,2800),mat="deck"},
-        {key="prow",off=v( 6600,0,0),role="hull_prow",ps=v(1840,3400,2200),mat="concrete",solid=false},
-        {key="stern",off=v(-6600,0,0),role="hull_stern",ps=v(1760,3600,2100),mat="concrete",solid=false},
+        {key="hullShafts",off=v( 4400,0,0),role="hull_fore",ps=v(4400,6800,2800),mat="deck"},
+        {key="hullShafts",off=v(-4400,0,0),role="hull_aft", ps=v(4400,6800,2800),mat="deck",rot={Pitch=0,Yaw=180,Roll=0}},
+        {key="prow",off=v( 6600,0,0),role="hull_prow",ps=v(1840,3400,2200),mat="concrete"},
+        {key="stern",off=v(-6600,0,0),role="hull_stern",ps=v(1760,3600,2100),mat="concrete"},
         {key="arch",off=v( 5600,0,0),role="arch",     ps=v(1400,7400,3800),mat="concrete"},
-        {key="arch",off=v( 2200,0,0),role="arch",     ps=v(1400,7400,3800),mat="concrete"},
-        {key="arch",off=v(-2200,0,0),role="arch",     ps=v(1400,7400,3800),mat="concrete"},
+        {key="craneArch",off=v( 2200,0,0),role="arch",ps=v(1400,7400,3800),mat="concrete"},
+        {key="craneArch",off=v(-2200,0,0),role="arch",ps=v(1400,7400,3800),mat="concrete",rot={Pitch=0,Yaw=180,Roll=0}},
         {key="arch",off=v(-5600,0,0),role="arch",     ps=v(1400,7400,3800),mat="concrete"},
         {key="crown",off=v(-400,0,0),role="crown",    ps=v(4600,4200,5200),mat="concrete",sc=v(1.05,1.05,1.22)},
     }
     for _,hs in ipairs(hullSpecs) do
         local wp=Loco.localToWorld(hs.off,hp,hr)
-        local a=spawnPart(hs.key,wp,hr,hs.ps,hs.mat,hs.solid)
-        self:attachToHull(a,hs.off,nil,hs.sc)
-        self:registerActor(a,hs.role,true,hs.off)
+        local a=spawnPart(hs.key,wp,hs.rot and Loco.composeRot(hr,hs.rot) or hr,hs.ps,hs.mat)
+        self:attachToHull(a,hs.off,hs.rot,hs.sc)
+        self:registerActor(a,hs.role,true,hs.off,hs.rot)
+        if hs.key=="prow" then self.prow=a end
     end
 
     self:showDial(0)
@@ -1603,7 +1652,7 @@ function C.build(p,f)
     if loadedClasses.grab then
         local pivot=v(12350,0,2830)
         self.grabRot={Pitch=0,Yaw=0,Roll=0}
-        self.grab=spawnPart("grab",Loco.localToWorld(pivot,hp,hr),hr,nil,"iron",false)
+        self.grab=spawnPart("grab",Loco.localToWorld(pivot,hp,hr),hr,nil,"iron")
         self:attachToHull(self.grab,pivot,self.grabRot)
         self:registerActor(self.grab,"dredge_grab",true,pivot,self.grabRot)
         self.jaws={}
@@ -1611,7 +1660,7 @@ function C.build(p,f)
             local axle=v(0,0,-3650)
             for i,yaw in ipairs({0,180}) do
                 local rot={Pitch=0,Yaw=yaw,Roll=0}
-                local jaw=spawnPart("jaw",self.grab:K2_GetActorLocation(),hr,nil,"iron",false)
+                local jaw=spawnPart("jaw",self.grab:K2_GetActorLocation(),hr,nil,"iron")
                 if W.valid(jaw) then
                     jaw:K2_AttachToActor(self.grab,FName("None"),1,1,1,false)
                     jaw.StaticMeshComponent:K2_SetRelativeLocation(axle,false,{},true)
@@ -1628,7 +1677,7 @@ function C.build(p,f)
         for i,y in ipairs({-1320,0,1320}) do
             local pivot=v(-9480,y,-800)
             local rot={Pitch=0,Yaw=0,Roll=0}
-            local actor=spawnPart("fan",Loco.localToWorld(pivot,hp,hr),hr,nil,"iron",false)
+            local actor=spawnPart("fan",Loco.localToWorld(pivot,hp,hr),hr,nil,"iron")
             self:attachToHull(actor,pivot,rot)
             self:registerActor(actor,"stern_fan_"..i,true,pivot,rot)
             self.fans[i]={actor=actor,pivot=pivot,rot=rot,rate=({113,-137,109})[i]}
@@ -1642,7 +1691,7 @@ function C.build(p,f)
         local lRot=side<0 and {Pitch=0,Yaw=180,Roll=0} or nil
         local wp=Loco.localToWorld(off,hp,hr)
         local wr=lRot and Loco.composeRot(hr,lRot) or hr
-        local a=spawnPart("hip",wp,wr,v(1800,1100,1400),"concrete",false)
+        local a=spawnPart("hip",wp,wr,v(1800,1100,1400),"concrete")
         self:attachToHull(a,off,lRot)
         self:registerActor(a,"hip_sponson_"..leg.id,true,off,lRot)
     end
@@ -1725,12 +1774,14 @@ function C.build(p,f)
         cap("knee",landing,kp,v(0,-side*90,350))
         for tier,off in ipairs({
             v(leg.spec.hip.X,side*4920,-2180),
-            v(leg.spec.hip.X-leg.spec.bend*900,side*3880,-990),
+            v(leg.spec.hip.X-leg.spec.bend*900,side*4820,-840),
         }) do
             local wp=Loco.localToWorld(off,hp,hr)
-            local gallery=spawnPart("kneeDeck",wp,hr,v(1580,1300,100),"grate",true)
-            self:attachToHull(gallery,off)
-            self:registerActor(gallery,"gallery_"..leg.id.."_"..tier,true,off)
+            -- The upper one carries a refuse hopper with its back to the ship.
+            local turn=tier==2 and side<0 and {Pitch=0,Yaw=180,Roll=0} or nil
+            local gallery=spawnPart(tier==2 and "hopperDeck" or "kneeDeck",wp,turn and Loco.composeRot(hr,turn) or hr,v(1580,1300,100),"grate",true)
+            self:attachToHull(gallery,off,turn)
+            self:registerActor(gallery,"gallery_"..leg.id.."_"..tier,true,off,turn)
         end
     end
 
@@ -1746,7 +1797,7 @@ function C.build(p,f)
         local boiler=role and (role:match("^boiler_grate_") and "hatch" or role:match("^boiler_valve_") and "drum")
         service=service or boiler
         if fitting and loadedClasses[fitting] and not role then
-            a=spawnPart(fitting,pos,r,size,mat,false)
+            a=spawnPart(fitting,pos,r,size,mat)
         elseif role and role:match("^ord_") and loadedClasses.bottle then
             a=spawnPart("bottle",pos,r,size,mat,true)
         elseif role and (role:match("^pin_") or role:match("^cargo_pin_")) and loadedClasses.fuse then
@@ -1765,7 +1816,7 @@ function C.build(p,f)
             local facing=role=="crown_shutter_aft" and Loco.composeRot(r,{Yaw=180,Pitch=0,Roll=0}) or r
             a=spawnPart("shutter",pos,facing,size,mat,true)
         else
-            a=keep(W.box(p,pos,size,mat,role~=nil,isCyl,r))
+            a=keep(W.box(p,pos,size,mat,role~=nil or not PAINT[mat],isCyl,r))
         end
         if role and (role=="summit" or role:sub(1,3)=="z4_") then
             dressCitadelSlab(a,role)
@@ -1773,7 +1824,8 @@ function C.build(p,f)
         -- Reapply after W.box enables mobility. Spawn rotation alone left gaps at ramp toes in game.
         if tilt then placeWorld(a,pos,r,true) end
         a:K2_AttachToActor(parent,FName("None"),1,1,1,false)
-        if role then self:registerActor(a,role,parent==self.hullRoot,off,tilt) end
+        -- Whatever blocks is part of the ship: it carries a rider and holds a hook.
+        if role or fitting or not PAINT[mat] then self:registerActor(a,role or "trim",parent==self.hullRoot,off,tilt) end
         return a,pos,r
     end
     local function fixed(...)
@@ -1781,6 +1833,7 @@ function C.build(p,f)
     end
     Zone.build(self,p,keep,fixed,linked)
     Boilers.build(self,p,keep,fixed,linked)
+    Shafts.build(self)
     require("colossus_zone3").build(self,p,keep,fixed)
     local citadel=require("colossus_zone4")
     citadel.build(self,p,keep,fixed)
@@ -1788,7 +1841,7 @@ function C.build(p,f)
         -- FBX reverses Blender Y. Lens center is 80.6 m above the summit deck.
         local off=v(citadel.SUMMIT.x-520,citadel.SUMMIT.y+680,citadel.SUMMIT_Z+8060)
         self.lensRot={Pitch=0,Yaw=0,Roll=0}
-        self.lens=spawnPart("lens",Loco.localToWorld(off,hp,hr),hr,nil,"iron",false)
+        self.lens=spawnPart("lens",Loco.localToWorld(off,hp,hr),hr,nil,"iron")
         self:attachToHull(self.lens,off,self.lensRot)
         self:registerActor(self.lens,"harbor_lens",true,off,self.lensRot)
     end
@@ -1815,8 +1868,9 @@ function C.build(p,f)
         for _,sign in ipairs({1,-1}) do
             local rest={Pitch=-18.335,Yaw=0,Roll=sign==1 and 0 or 180}
             local rot=Loco.composeRot(rest,{Pitch=78,Yaw=0,Roll=0})
-            local leaf=spawnPart("leaf",Loco.localToWorld(pivot,hp,hr),Loco.composeRot(hr,rot),nil,"iron",false)
+            local leaf=spawnPart("leaf",Loco.localToWorld(pivot,hp,hr),Loco.composeRot(hr,rot),nil,"iron")
             self:attachToHull(leaf,pivot,rot)
+            self:registerActor(leaf,"eye_leaf",true,pivot,rot)
             self.leaves[#self.leaves+1]={actor=leaf,rest=rest,sign=sign}
         end
     end
@@ -1829,10 +1883,10 @@ function C.build(p,f)
             {key="ivy1",off=v( 8760,    0, -180),sc=v(3.4,3.4,3.8),rot={Pitch=0,Yaw=90,Roll=0}},
             {key="ivy3",off=v( 5600,-3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=0,Roll=0}},
             {key="ivy5",off=v( 2200,-3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=0,Roll=0}},
-            {key="ivy1",off=v(-2200,-3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=0,Roll=0}},
+            {key="ivy5",off=v(-2200,-3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=0,Roll=0}},
             {key="ivy3",off=v(-5600,-3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=0,Roll=0}},
             {key="ivy5",off=v( 5600, 3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=180,Roll=0}},
-            {key="ivy1",off=v(-2200, 3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=180,Roll=0}},
+            {key="ivy5",off=v(-2200, 3800,  460),sc=v(3.8,3.8,4.2),rot={Pitch=0,Yaw=180,Roll=0}},
             {key="ivy3",off=v( 3900,-2720, 2950),sc=v(3.4,3.4,3.8),rot={Pitch=0,Yaw=0,Roll=0}},
             {key="ivy5",off=v(-3900,-2720, 2950),sc=v(3.4,3.4,3.8),rot={Pitch=0,Yaw=0,Roll=0}},
             {key="ivy1",off=v( -400,-2200, 3300),sc=v(3.6,3.6,4.0),rot={Pitch=0,Yaw=0,Roll=0}},

@@ -1512,6 +1512,109 @@ do
             not b1.breached and b1.grateInfo.hp==120 and not co.wreckage and not cm.loco.wreckageActive)
         check("reset re-seats the blast door and clears jet timers",
             mesh.plateOff.Z==b1.grateOff.Z and mesh.plateRot.Roll==0 and not b1.plateAt and not b1.jetHitAt)
+        -- 4. The new weather of the fight: Lantern, Shake, waking and the fall
+        ;(function()
+            local Loco=require("colossus_loco")
+            local Lantern=require("colossus_lantern")
+            local Shake=require("colossus_shake")
+            local Power=require("colossus_power")
+            local Fall=require("colossus_fall")
+            local worst,back,last=0,false,0
+            for i=1,5500 do
+                local f=Loco.lurch(i/5500)
+                worst,back=math.max(worst,f-last),back or f<last-1e-9
+                last=f
+            end
+            check("fall: the hull only ever goes down, never in a jump, and ends all the way over",
+                not back and worst<.03 and math.abs(last-1)<1e-6 and Loco.lurch(0)==0,worst)
+            check("fall: four drops, each at least a tenth of the way",#Loco.LURCH==4 and (function()
+                for _,b in ipairs(Loco.LURCH) do if Loco.lurch(b[1]+b[2]+1e-6)-Loco.lurch(b[1])<.0999 then return false end end
+                return true
+            end)())
+            -- Escape late: the wreck has to start from the pose the player last saw.
+            F.reset(p,colStage,false)
+            require("colossus_collapse").start(m5Player,cm)
+            for _=1,500 do cm:tick(m5Player,yardPos,0.1,false,nil) end
+            local roll,z=cm.loco.hullRot.Roll,cm.loco.hullPos.Z
+            require("colossus_collapse").finishEscape(m5Player,cm,"beach")
+            cm:tick(m5Player,viaductPos,0.016,true,nil)
+            check("fall: escaping late does not snap the hull to the wreck pose",
+                math.abs(cm.loco.hullRot.Roll-roll)<3 and math.abs(cm.loco.hullPos.Z-z)<200,
+                string.format("droll=%.1f dz=%.0f",cm.loco.hullRot.Roll-roll,cm.loco.hullPos.Z-z))
+            for _=1,90 do cm:tick(m5Player,viaductPos,0.1,true,nil) end
+            check("fall: it still settles to the same walkable wreck",
+                co.wreckSettled and math.abs(cm.loco.hullRot.Roll-22)<1.5,cm.loco.hullRot.Roll)
+            F.reset(p,colStage,false)
+            for i,o in ipairs(Fall.FIRES) do
+                check("fall: deck fire "..i.." leaves a way past",i==1 or math.abs(o[1].Y)-Fall.BURN>2190 or math.abs(o[1].Y)+Fall.BURN<3240)
+            end
+
+            -- Lantern: the drawn cone and the rule are the same cone.
+            local from,at={X=0,Y=0,Z=10000},{X=10000,Y=0,Z=0}
+            check("lantern: the pool covers its own radius on the ground and no more",
+                Lantern.inside(from,at,900,{X=10000,Y=880,Z=0}) and not Lantern.inside(from,at,900,{X=10000,Y=920,Z=0}))
+            check("lantern: half way up the beam it is half as wide",
+                Lantern.inside(from,at,900,{X=5000,Y=440,Z=5000}) and not Lantern.inside(from,at,900,{X=5000,Y=460,Z=5000}))
+            check("lantern: nothing behind the lamp or under the ground is lit",
+                not Lantern.inside(from,at,900,{X=-500,Y=0,Z=10500}) and not Lantern.inside(from,at,900,{X=12000,Y=0,Z=-2000}))
+            check("lantern: every bottle lands inside the light",.46*Lantern.POOL+Lantern.BLAST<=Lantern.POOL*1.05)
+            check("lantern: a player in the middle can run out before the first lands",
+                (Lantern.FLIGHT+Lantern.GAP)*1100>Lantern.POOL)
+            local la=cm.lantern
+            if la then
+                la.info=la.info or {hp=0}
+                la.phase="hold" la.claimed=true
+                Lantern.cancel(cm)
+                check("lantern: an interruption sends it back on patrol and frees the turn",la.phase=="sweep" and not la.claimed and la.rest>0)
+                la.hp=20
+                Lantern.hit(m5Player,cm,25,"revolver",{X=0,Y=0,Z=0},0)
+                check("lantern: a broken lens is dark",la.phase=="dark" and la.hp==0)
+                check("lantern: a dark lens cannot be hit again",Lantern.hit(m5Player,cm,25,"revolver",{X=0,Y=0,Z=0},0)==false and la.hp==0)
+                for _=1,math.ceil(Lantern.DARK/.1)+2 do cm.time=(cm.time or 0)+.1 Lantern.tick(cm,m5Player,nil,.1,nil) end
+                check("lantern: it strikes again with a whole lens",la.phase=="sweep" and la.hp==la.maxHp,la.phase)
+                Lantern.reset(cm)
+            end
+
+            -- Shake: a readable lean, one whip, and a deck that comes to rest.
+            check("shake: it starts and ends level",Shake.pose(0)==0 and Shake.pose(Shake.TIME)==0 and math.abs(Shake.pose(Shake.TIME-.02))<.3)
+            check("shake: it holds the lean long enough to read",Shake.pose(1.7)>=Shake.TIP*.99 and Shake.LEAN-1.7>=.55)
+            local jump=0
+            for i=1,620 do jump=math.max(jump,math.abs(Shake.pose(i*.01)-Shake.pose((i-1)*.01))) end
+            check("shake: no frame of it teleports the deck",jump<.5,jump)
+            check("shake: the throw comes while the deck is dropping away",Shake.THROW>Shake.LEAN and Shake.THROW<Shake.LEAN+Shake.WHIP)
+            local sh=cm.shake
+            if sh then
+                local flung
+                local player={BP_PlayerTools=m5Tools,CharacterMovement={SetMovementMode=function() end}}
+                for _,hooked in ipairs({false,true}) do
+                    Shake.reset(cm)
+                    cm.stage="hunt" cm.hooked=hooked cm.impervious=nil cm.wake=nil
+                    sh.phase,sh.age,sh.side,sh.thrown,sh.held="shake",Shake.THROW-.01,1,false,nil
+                    player.CharacterMovement.Velocity=nil
+                    local boss=require("colossus_boss")
+                    local footing=boss.footing
+                    boss.footing=function() return true end
+                    Shake.tick(cm,player,cm:getDeckPoint({X=0,Y=2700,Z=400}),true,.02,nil)
+                    boss.footing=footing
+                    flung=player.CharacterMovement.Velocity
+                    if hooked then check("shake: a hooked player keeps hold and is paid for it",flung==nil and sh.held==true and cm.boss.overdriveUntil>=(cm.time or 0)+4)
+                    else check("shake: boots on the deck are thrown over the low side",flung~=nil and flung.Z>0 and not sh.held) end
+                end
+                cm.hooked=nil
+                Shake.reset(cm)
+                check("shake: reset levels the hull",cm.loco.shakeRoll==0 and sh.phase=="idle")
+            end
+
+            -- Waking: every circuit is dark, then on, in order from the pads up.
+            local ok=true
+            for i=1,#Power.ORDER do
+                if Power.waking(1.9,i)~=0 or Power.waking(Power.STAND+.5,i)~=1 then ok=false end
+                if i>1 and Power.waking(2+(i-1)*.3-.01,i)~=0 then ok=false end
+            end
+            check("wake: circuits close one after another and all before it stands",ok)
+            for id in pairs(Power.CIRCUIT) do check("power: "..id.." is a real system",cm.dismantle.byId[id]~=nil) end
+            F.reset(p,colStage,false)
+        end)()
         local hudHunt,barHunt=HUD.format(mockState)
         check("m8 HUD formats Colossus hunt state with variant, systems, legs & boss bar",
             hudHunt:find("THE SCRAPE [STD]",1,true)~=nil and hudHunt:find("SYS 0/4",1,true)~=nil

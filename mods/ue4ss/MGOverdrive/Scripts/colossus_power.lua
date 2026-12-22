@@ -19,6 +19,7 @@ Power.GLOW=15
 Power.WATTS=24000
 Power.LIGHTS=26
 Power.REACH=1900
+Power.FLOOD=3000     -- the work lamps under the keel
 
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 
@@ -63,7 +64,7 @@ end
 
 -- Caged lamps, pipe runs, festoons and chains on the real walls of the decks,
 -- and the light those lamps throw. They hang from the ship's circuits too.
-Power.DRESS={dressFore=v(4400,0,0),dressMid=v(0,0,0),dressAft=v(-4400,0,0),dressCrown=v(-400,0,4300)}
+Power.DRESS={dressFore=v(4400,0,0),dressMid=v(0,0,0),dressAft=v(-4400,0,0),dressCrown=v(-400,0,4300),dressKeel=v(0,0,-2800)}
 Power.LAMP={R=1,G=.60,B=.27,A=1}
 function Power.build(m,p,classes)
     m.dressLamps={}
@@ -116,6 +117,8 @@ function Power.assign(m,q)
             local s=m.dressSpots[k]
             l.spot,l.circuit,l.seed=k,s[4],k
             l.comp:K2_SetRelativeLocation(v(s[1],s[2],s[3]),false,{},true)
+            local reach=s[5] and Power.FLOOD or Power.REACH
+            if l.reach~=reach and l.comp.SetAttenuationRadius then l.reach=reach l.comp:SetAttenuationRadius(reach) end
         end
     end
 end
@@ -249,7 +252,7 @@ function Power.tick(m,p,dt,pos)
             local d=math.sqrt((s[1]-q.X)^2+(s[2]-q.Y)^2+(1.6*(s[3]-q.Z))^2)
             l.share=clamp((m.lampEdge-d)/(.22*m.lampEdge+1),0,1)
         end
-        local want=Power.WATTS*k*(l.share or 1)
+        local want=Power.WATTS*(s[5] or 1)*k*(l.share or 1)
         if not l.sent or math.abs(l.sent-want)>60 then
             l.sent=want
             if W.valid(l.comp) then l.comp:SetIntensity(want) end

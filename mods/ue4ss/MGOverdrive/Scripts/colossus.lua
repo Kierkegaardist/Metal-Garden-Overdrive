@@ -87,6 +87,7 @@ local BP_NAMES={
     dressMid="BP_Fx_DressMid",
     dressAft="BP_Fx_DressAft",
     dressCrown="BP_Fx_DressCrown",
+    dressKeel="BP_Fx_DressKeel",
 }
 local SLOT_MATERIALS={
     Concrete="MI_Cement_06",
@@ -297,6 +298,10 @@ local function applySlotMaterials(actor,key,m)
             elseif key=="bridgeMesh" and slot=="GrateSteel" then
                 map="T_Walk_D"
                 slot="DeckSteel"
+            elseif (key=="prow" or key=="stern") and slot=="CementDark" then
+                -- The forefoot under bow and stern is plated for the ice and the mud.
+                map="T_Plate_D"
+                slot="SupportSteel"
             elseif cooked then
                 local plate=slot=="DarkIron" or slot=="SupportSteel" or slot=="DeckSteel"
                 map=plate and "T_Plate_D" or shellMaps[key] or "T_Cast_D"

@@ -80,6 +80,10 @@ local BP_NAMES={
     leaf="BP_Colossus_SounderLeaf",
     hatch="BP_Colossus_ServiceHatch",
     drum="BP_Colossus_Accumulator",
+    dressFore="BP_Fx_DressFore",
+    dressMid="BP_Fx_DressMid",
+    dressAft="BP_Fx_DressAft",
+    dressCrown="BP_Fx_DressCrown",
 }
 local SLOT_MATERIALS={
     Concrete="MI_Cement_06",
@@ -1737,6 +1741,7 @@ function C.build(p,f)
     Life.build(self,p)
     Lantern.build(self,p,keep)
     Shake.build(self)
+    Power.build(self,p,loadedClasses)
     if loadedClasses.leaf and loadedClasses.prow then
         local pivot=v(10070,0,-656)
         self.leaves={}

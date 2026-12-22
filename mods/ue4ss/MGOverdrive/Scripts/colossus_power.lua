@@ -16,6 +16,7 @@ Power.STAND=5.0      -- when it starts to rise
 -- What goes dark with each system.
 Power.CIRCUIT={tracking={"fore"},cooling={"mid"},hoist={"aft"},drive={"leg1","leg2","leg3","leg4"}}
 Power.GLOW=15
+Power.WATTS=21000
 
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 
@@ -56,6 +57,36 @@ function Power.bind(m,actor,comp,slot,key,base)
     m.circuits[name]=c
     paint(c,1)
     return true
+end
+
+-- Caged lamps, pipe runs, festoons and chains on the real walls of the decks,
+-- and the light those lamps throw. They hang from the ship's circuits too.
+Power.DRESS={dressFore=v(4400,0,0),dressMid=v(0,0,0),dressAft=v(-4400,0,0),dressCrown=v(-400,0,4300)}
+Power.LAMP={R=1,G=.60,B=.27,A=1}
+function Power.build(m,p,classes)
+    m.dressLamps={}
+    if not (m.fxClass and next(m.fxClass)) then return end
+    m.fxActors=m.fxActors or {}
+    local hp,hr=m:getHullFrame()
+    local function ride(a)
+        m.fxActors[#m.fxActors+1]=a
+        a:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
+    end
+    local hung=false
+    for key,off in pairs(Power.DRESS) do
+        if classes[key] then
+            local a=m.spawnTransient(key,L.localToWorld(off,hp,hr),hr,nil,"iron",false)
+            if W.valid(a) then ride(a) hung=true end
+        end
+    end
+    if not hung then return end
+    for i,s in ipairs(require("colossus_dress")) do
+        local a=W.lamp(p,L.localToWorld(v(s[1],s[2],s[3]),hp,hr),Power.LAMP,2300,0)
+        if W.valid(a) then
+            ride(a)
+            m.dressLamps[#m.dressLamps+1]={comp=a.PointLightComponent,circuit=s[4],seed=i}
+        end
+    end
 end
 
 function Power.reset(m)
@@ -170,6 +201,18 @@ function Power.tick(m,p,dt)
         end
     end
     m.power=sum/#Power.ORDER
+    for _,l in ipairs(m.dressLamps or {}) do
+        local c=m.circuits and m.circuits[l.circuit]
+        local k=c and c.level or m.power
+        -- A tired filament breathes. A dead circuit leaves one emergency lamp in three.
+        k=k*(.93+.07*math.sin(now*7.3+l.seed*2.1)*math.sin(now*2.9+l.seed))
+        if dead[l.circuit] and l.seed%3==0 and not m.surge then k=math.max(k,.35) end
+        local want=Power.WATTS*k
+        if not l.sent or math.abs(l.sent-want)>60 then
+            l.sent=want
+            if W.valid(l.comp) then l.comp:SetIntensity(want) end
+        end
+    end
 end
 
 return Power

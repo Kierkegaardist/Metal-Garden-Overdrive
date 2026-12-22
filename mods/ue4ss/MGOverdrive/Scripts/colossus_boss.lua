@@ -22,13 +22,15 @@ Boss.ACTOR_BUDGET=16
 Boss.BEAT=0.8              -- rattle, lift, slam
 Boss.TOLL=2.4              -- feet are read on this frame and no other
 Boss.SEAM=v(660,600,0)     -- hatch lattice, fixed to the hull
+Boss.PIT_WATTS=60000       -- furnace light through an open hatch
+Boss.PIT_REACH=1300
 Boss.BOW_HOLD=3.6          -- the cut has cooled before anything else may start
 Boss.FIRST_BOW_HOLD=5.0
 Boss.LOOK_LIMIT=5.0        -- longest wait for a first Eye that never acquires
 Boss.WARDEN_HOLD=2.0
 
-local BELL_WARN_COL={R=1.0,G=0.62,B=0.12,A=1}
-local BELL_TOLL_COL={R=1.0,G=0.92,B=0.48,A=1}
+local BELL_WARN_COL={R=1.0,G=0.45,B=0.13,A=1}
+local BELL_TOLL_COL={R=1.0,G=0.66,B=0.32,A=1}
 local STERN_GLOW_COL={R=1.0,G=0.42,B=0.08,A=1}
 
 local function hide(a,flag)
@@ -230,6 +232,23 @@ function Boss.toll(age)
     }
 end
 
+-- What the keel hammer leaves for the lamps. Each blow drags the whole ship's
+-- supply down, deeper than the last, so the count reaches you whichever way
+-- you face. The strike kills it for a moment and it comes back too bright.
+Boss.SETTLE=0.45
+function Boss.sag(m)
+    local b=m and m.boss
+    if not b then return 1 end
+    if b.bellPhase=="windup" then
+        local t=math.min(b.bellAge,Boss.TOLL-1e-3)
+        local n=math.floor(t/Boss.BEAT)
+        return 1-(0.62+0.13*n)*math.exp(-math.max(0,t-n*Boss.BEAT-0.22)*6)
+    end
+    local s=b.bellBlastAge
+    if not s then return 1 end
+    return s<0.09 and 0.04 or 1+0.7*(1-math.min(1,s/Boss.SETTLE))
+end
+
 -- True from the first beat to the end of the strike.
 function Boss.phrase(m)
     local b=m and m.boss
@@ -342,11 +361,47 @@ local function drawSeams(m,b,p,pose)
         if s.hatch then
             local a=math.rad(pose.lift)
             local half=HATCH.X/2
-            local hinge=add(s.off,v(s.out*half,0,1+0.9*pose.rattle))
-            place(m,b.bellSeams,s.hatch,p,L.localToWorld(add(s.off,v(0,0,0.6)),hp,hr),hr,v(HATCH.X+16,HATCH.Y+16,3),"metalBlack")
+            local sink=pose.sink or 0
+            local hinge=add(s.off,v(s.out*half,0,1+0.9*pose.rattle-sink))
+            place(m,b.bellSeams,s.hatch,p,L.localToWorld(add(s.off,v(0,0,0.6-sink)),hp,hr),hr,v(HATCH.X+16,HATCH.Y+16,3),"metalBlack")
             local mid=add(hinge,v(-s.out*half*math.cos(a),0,half*math.sin(a)))
             place(m,b.bellLips,s.hatch,p,L.localToWorld(mid,hp,hr),
                 L.composeRot(hr,{Pitch=-s.out*pose.lift,Yaw=0,Roll=0.7*pose.rattle}),HATCH,"deck")
+        end
+    end
+end
+-- The furnace deck below shows through the open hatch you are looking at. The
+-- light moves on a beat, while the lamps are down.
+local function openPit(m,b,p,pos)
+    local cam=p.Controller and p.Controller.PlayerCameraManager
+    local yaw=math.rad(cam and cam.GetCameraRotation and cam:GetCameraRotation().Yaw or 0)
+    local best,score
+    for _,s in ipairs(b.bellSites) do
+        if s.hatch then
+            local d=add(m:getDeckPoint(s.off),pos,-1)
+            local n=math.max(1,math.sqrt(d.X*d.X+d.Y*d.Y))
+            local k=n-700*(d.X*math.cos(yaw)+d.Y*math.sin(yaw))/n
+            if not score or k<score then best,score=s,k end
+        end
+    end
+    b.bellPit=best
+    local c=W.valid(b.bellLight) and b.bellLight.PointLightComponent
+    if best and W.valid(c) then
+        if c.SetAttenuationRadius then c:SetAttenuationRadius(Boss.PIT_REACH) end
+        if b.bellLight.K2_SetActorLocation then
+            b.bellLight:K2_SetActorLocation(m:getDeckPoint(add(best.off,v(-best.out*45,0,26))),false,{},true)
+        end
+    end
+end
+-- Steam rolls out of the open side of every lid, one hatch after another, and
+-- thickens as they climb.
+local function leak(m,b,p,pose)
+    if pose.lift<2 or (m.time or 0)<(b.leakAt or 0) then return end
+    b.leakAt=(m.time or 0)+0.04
+    b.leak=(b.leak or 0)%8+1
+    for _,s in ipairs(b.bellSites) do
+        if s.hatch==b.leak then
+            W.jet(p,"vapor",m:getDeckPoint(add(s.off,v(-s.out*62,((b.leak*53)%3-1)*85,14))),0.55+0.03*pose.lift,4.5)
         end
     end
 end
@@ -376,9 +431,14 @@ end
 local function tickBellToll(m,b,p,pos,onDeck,ground,dt,runState)
     if b.bellBlastAge then
         b.bellBlastAge=b.bellBlastAge+dt
-        local fade=math.max(0,1-b.bellBlastAge/0.4)
-        setLight(b.bellLight,240000*fade,BELL_TOLL_COL)
-        if fade==0 then b.bellBlastAge=nil end
+        local u=math.min(1,b.bellBlastAge/Boss.SETTLE)
+        setLight(b.bellLight,Boss.PIT_WATTS*2*(1-u)^2,BELL_TOLL_COL)
+        if b.bellPhase=="idle" then
+            -- Slammed shut, still jumping on their hinges, then flush with the deck.
+            if u<1 then drawSeams(m,b,p,{lift=0,rattle=3*(1-u)*math.sin(b.bellBlastAge*70),sink=16*u*u*u})
+            else hush(b) end
+        end
+        if u==1 then b.bellBlastAge=nil end
     end
     if not onDeck then
         if b.bellPhase~="idle" then hush(b) end
@@ -416,9 +476,10 @@ local function tickBellToll(m,b,p,pos,onDeck,ground,dt,runState)
             W.fxAt(p,"heavyDoor",bp,1.12-0.14*pose.beat,0.55+0.14*pose.beat,"bell_toll_beat")
             if runState then runState.dip=math.max(runState.dip or 0,0.5+0.4*pose.beat) end
             breathe(m,b,p,pose.beat)
+            openPit(m,b,p,pos)
         end
-        local flash=1-(b.bellAge%Boss.BEAT)/Boss.BEAT
-        setLight(b.bellLight,(30000+155000*b.bellAge/Boss.TOLL)*(0.65+0.55*flash),BELL_WARN_COL)
+        setLight(b.bellLight,Boss.PIT_WATTS*pose.lift/26*(0.88+0.12*math.sin(b.bellAge*31)),BELL_WARN_COL)
+        leak(m,b,p,pose)
         drawSeams(m,b,p,pose)
         return
     end
@@ -429,13 +490,16 @@ local function tickBellToll(m,b,p,pos,onDeck,ground,dt,runState)
     W.fxAt(p,"ring",bp,0.38,0.85,"boss_bell_overtone")
     W.fxAt(p,"impactLarge",bp,0.62,0.90,"boss_bell_impact")
     for i,s in ipairs(b.bellSites) do
-        if i<=8 then W.vfx(p,"dustWide",m:getDeckPoint(s.off),0.9) end
+        if i<=12 then W.jet(p,"dustWide",m:getDeckPoint(s.off),1.5,2.6) end
+        if s.hatch then W.vfx(p,"sparks",m:getDeckPoint(add(s.off,v(-s.out*75,0,10))),0.8) end
     end
-    hush(b)
+    b.bellPhase="idle"
+    b.bellAge=0
+    b.bellBeat=0
     b.tolls=(b.tolls or 0)+1
     b.bellCooldown=(b.act>=4) and 13.0 or ((b.act>=3) and 16.5 or 22.0)
     b.bellBlastAge=0
-    setLight(b.bellLight,240000,BELL_TOLL_COL)
+    setLight(b.bellLight,Boss.PIT_WATTS*2,BELL_TOLL_COL)
     if runState then runState.dip=math.max(runState.dip or 0,3.6) end
     if ground then
         -- Feet on the ship carry the blow. A cliff, the viaduct or a riding

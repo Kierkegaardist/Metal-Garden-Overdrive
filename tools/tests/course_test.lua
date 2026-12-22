@@ -2179,7 +2179,8 @@ do
         check("boss dodging Great Bell airborne grants +35% Overdrive window & dodge stat",
             Boss.overdriveMultiplier(cm)>1.3 and (cm.stats.bellDodges or 0)>=1,
             Boss.overdriveMultiplier(cm))
-        check("toll clears seams immediately",#cm.boss.bellSeams==0 and #cm.boss.bellLips==0)
+        for _=1,6 do cm:tick(m5Player,onDeckPos,0.1,false,nil) end
+        check("toll takes its hatches with it",#cm.boss.bellSeams==0 and #cm.boss.bellLips==0 and #cm.boss.bellSites==0)
         cm.boss.bellAge=23
         cm:tick(m5Player,cm:getDeckPoint(W.v(0,0,-2000)),0.1,true,nil)
         check("keel cannot trigger deck toll",cm.boss.bellPhase=="idle")
@@ -2293,6 +2294,12 @@ do
                 return 100-m5Tools["Current Player Health"],cm.stats.bellDodges or 0
             end
             local hurt,dodge=toll(function() return true end)
+            check("struck hatches lie flat while they settle",#b.bellLips==8 and b.bellPhase=="idle" and b.bellBlastAge~=nil and B.toll(0).lift==0)
+            check("the strike blacks the lamps out",B.sag(cm)<.1)
+            run(deck,true,60,0.01)
+            check("hatches gone and lamps back inside half a second",#b.bellLips==0 and #b.bellSeams==0 and not b.bellBlastAge and B.sag(cm)==1)
+            local function low(age) return B.sag({boss={bellPhase="windup",bellAge=age}}) end
+            check("each hammer blow drags the lamps lower",low(0)>low(.8) and low(.8)>low(1.6) and low(1.6)>.1 and low(.79)>.9 and low(2.39)>.85)
             check("standing through the strike hurts once",hurt==20 and dodge==0,hurt)
             hurt,dodge=toll(function(t) return t<2.39 end)
             check("a jump one frame early is a dodge",hurt==0 and dodge==1)

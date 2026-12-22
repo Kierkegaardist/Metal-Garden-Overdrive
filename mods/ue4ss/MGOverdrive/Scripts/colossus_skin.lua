@@ -11,7 +11,18 @@ Skin.FOR={Cement_06="SkinQuay",Cement_71="SkinQuay",Cement_127="SkinQuay",
 Skin.WET={hunt=.12,dusk=.20,squall=.85,tempest=1,collapse=.8,wreckage=.42}
 Skin.DRY=.05       -- per second: decks soak faster than they dry
 Skin.SOAK=.16
-Skin.NAMES={"SkinQuay","SkinDeck","SkinMoss","Hull"}
+Skin.NAMES={"SkinQuay","SkinDeck","SkinMoss","SkinIron","Hull"}
+-- Structural metal: every beam, post and plate that is a stretched cube. The
+-- material draws it as a riveted girder of its real size. Paint, rust, metal.
+Skin.IRON={
+    Metal_18={.085,.088,.092,.35,.45},      Metal_29={.20,.19,.175,.50,.45},
+    Metal_30={.23,.215,.19,.65,.40},        Metal_31={.15,.21,.18,.40,.35},
+    Pipe_Bunker={.21,.20,.18,.45,.40},      Pipe_Orange_02={.40,.135,.05,.45,.10},
+    MetalRusted_01={.20,.14,.10,1,.25},     MetalRusted_02={.17,.125,.095,.9,.30},
+    MetalRusted_03={.20,.14,.10,1,.25},     RustedMetal_05={.20,.14,.10,1,.25},
+    MetalSupport={.22,.21,.20,.45,.45},     MetalSupport_02={.22,.21,.20,.45,.45},
+}
+for name in pairs(Skin.IRON) do Skin.FOR[name]="SkinIron" end
 -- The kit's own surfaces share one material. Per slot: brightness, saturation,
 -- roughness, metal, then tint, tiling and a map of the game's when the kit has none.
 local RUST="TexturesCom_MetalRusted0122_2_seamless_S"
@@ -79,6 +90,12 @@ function Skin.open(m,classes)
             if not W.valid(mid) then return end
             mid:SetVectorParameterValue(FName("Size"),{R=size.X,G=size.Y,B=size.Z,A=0})
             mid:SetScalarParameterValue(FName("Wet"),s.wet)
+            local iron=Skin.IRON[name]
+            if iron then
+                mid:SetVectorParameterValue(FName("Tint"),{R=iron[1],G=iron[2],B=iron[3],A=1})
+                mid:SetScalarParameterValue(FName("Rust"),iron[4])
+                mid:SetScalarParameterValue(FName("MetalWall"),iron[5])
+            end
             s.mids[id]=mid
             s.count=s.count+1
         else c:SetMaterial(0,mid) end

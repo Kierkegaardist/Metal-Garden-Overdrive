@@ -209,6 +209,7 @@ function Power.tick(m,p,dt,pos)
     local fall=m.collapse and m.collapse.active and (m.loco.collapseProgress or 0) or m.stage=="escaped" and 1 or 0
     local now=m.time or 0
     local sum=0
+    local sag=require("colossus_boss").sag(m)
     for i,name in ipairs(Power.ORDER) do
         local c=m.circuits and m.circuits[name]
         local want=1
@@ -226,6 +227,7 @@ function Power.tick(m,p,dt,pos)
             local k=s<.14 and 2.6 or s<.62 and .02 or (math.sin(s*41+i*2)>.9-1.1*(s-.62) and 1 or .12)
             want=want*k
         end
+        want=want*sag
         sum=sum+want
         if c then
             c.level=want

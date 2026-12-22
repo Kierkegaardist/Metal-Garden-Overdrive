@@ -16,7 +16,9 @@ Power.STAND=5.0      -- when it starts to rise
 -- What goes dark with each system.
 Power.CIRCUIT={tracking={"fore"},cooling={"mid"},hoist={"aft"},drive={"leg1","leg2","leg3","leg4"}}
 Power.GLOW=15
-Power.WATTS=21000
+Power.WATTS=24000
+Power.LIGHTS=26
+Power.REACH=1900
 
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 
@@ -80,11 +82,40 @@ function Power.build(m,p,classes)
         end
     end
     if not hung then return end
-    for i,s in ipairs(require("colossus_dress")) do
-        local a=W.lamp(p,L.localToWorld(v(s[1],s[2],s[3]),hp,hr),Power.LAMP,2300,0)
+    -- There are far more lamps than lights. The lights go where you are.
+    m.dressSpots=require("colossus_dress")
+    for i=1,math.min(Power.LIGHTS,#m.dressSpots) do
+        local a=W.lamp(p,L.localToWorld(v(0,0,0),hp,hr),Power.LAMP,Power.REACH,0)
         if W.valid(a) then
             ride(a)
-            m.dressLamps[#m.dressLamps+1]={comp=a.PointLightComponent,circuit=s[4],seed=i}
+            m.dressLamps[#m.dressLamps+1]={comp=a.PointLightComponent}
+        end
+    end
+end
+
+-- Hand each light to one of the nearest lamps. A lamp loses its light only
+-- after fading out, because its share runs to zero at the edge of the set.
+function Power.assign(m,q)
+    local near={}
+    for i,s in ipairs(m.dressSpots) do
+        near[i]={i=i,d=math.sqrt((s[1]-q.X)^2+(s[2]-q.Y)^2+(1.6*(s[3]-q.Z))^2)}
+    end
+    table.sort(near,function(a,b) return a.d<b.d end)
+    local n=#m.dressLamps
+    m.lampEdge=near[n+1] and near[n+1].d or math.huge
+    local want={}
+    for i=1,math.min(n,#near) do want[near[i].i]=true end
+    local free={}
+    for _,l in ipairs(m.dressLamps) do
+        if l.spot and want[l.spot] then want[l.spot]=nil else free[#free+1]=l end
+    end
+    for i=1,math.min(n,#near) do
+        local k=near[i].i
+        if want[k] then
+            local l=table.remove(free)
+            local s=m.dressSpots[k]
+            l.spot,l.circuit,l.seed=k,s[4],k
+            l.comp:K2_SetRelativeLocation(v(s[1],s[2],s[3]),false,{},true)
         end
     end
 end
@@ -93,6 +124,7 @@ function Power.reset(m)
     m.power=1
     m.surge=nil
     m.lampsBroken=0
+    m.lampsAt=0
     m.wake=nil
     if m.fresh and m.fxClass and next(m.fxClass) and not Power.skipWake then
         m.wake=0
@@ -153,7 +185,7 @@ local function wake(m,p,dt)
     if t>=Power.WAKE then m.wake=nil end
 end
 
-function Power.tick(m,p,dt)
+function Power.tick(m,p,dt,pos)
     if dt<=0 then return end
     local dm=m.dismantle
     local broken=dm and dm.broken or 0
@@ -201,16 +233,25 @@ function Power.tick(m,p,dt)
         end
     end
     m.power=sum/#Power.ORDER
+    local q=pos and m.dressSpots and #m.dressLamps>0 and L.worldToLocal(pos,m:getHullFrame()) or nil
+    if q and now>=(m.lampsAt or 0) then m.lampsAt=now+.2 Power.assign(m,q) end
     for _,l in ipairs(m.dressLamps or {}) do
+        local s=l.spot and m.dressSpots[l.spot]
+        if s then
         local c=m.circuits and m.circuits[l.circuit]
         local k=c and c.level or m.power
         -- A tired filament breathes. A dead circuit leaves one emergency lamp in three.
         k=k*(.93+.07*math.sin(now*7.3+l.seed*2.1)*math.sin(now*2.9+l.seed))
         if dead[l.circuit] and l.seed%3==0 and not m.surge then k=math.max(k,.35) end
-        local want=Power.WATTS*k
+        if q then
+            local d=math.sqrt((s[1]-q.X)^2+(s[2]-q.Y)^2+(1.6*(s[3]-q.Z))^2)
+            l.share=clamp((m.lampEdge-d)/(.22*m.lampEdge+1),0,1)
+        end
+        local want=Power.WATTS*k*(l.share or 1)
         if not l.sent or math.abs(l.sent-want)>60 then
             l.sent=want
             if W.valid(l.comp) then l.comp:SetIntensity(want) end
+        end
         end
     end
 end

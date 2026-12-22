@@ -2366,6 +2366,69 @@ do
         end)()
     end
 
+    -- The deck skins and the roaming lamps, on bare stand-ins.
+    ;(function()
+        local Skin,Power=require("colossus_skin"),require("colossus_power")
+        local hadName=FName
+        FName=FName or function(x) return x end
+        local made=0
+        local function valid(x) x.IsValid=function() return true end return x end
+        local mat=valid({})
+        local function comp()
+            return valid({CreateDynamicMaterialInstance=function(self)
+                made=made+1
+                local mid=valid({s={}})
+                mid.SetScalarParameterValue=function(o,_,x) o.last=x end
+                mid.SetVectorParameterValue=function(o,_,x) o.size=x end
+                self.got=mid
+                return mid
+            end,SetMaterial=function(self,_,x) self.got=x end})
+        end
+        local m={atmosphere={phase="hunt"},life={air={rain=0}}}
+        Skin.open(m,{SkinQuay=mat})
+        local a,b,c,d=comp(),comp(),comp(),comp()
+        W.skin(a,"Cement_06",{X=100,Y=200,Z=30})
+        W.skin(b,"Cement_06",{X=100,Y=200,Z=30})
+        W.skin(c,"Cement_06",{X=900,Y=200,Z=30})
+        W.skin(d,"MetalRusted_01",{X=100,Y=200,Z=30})
+        check("equal slabs share one skin, others get their own size",made==2 and a.got==b.got and c.got~=a.got and c.got.size.R==900)
+        check("a surface without a skin is left alone",d.got==nil)
+        Skin.close()
+        check("skins stop at the end of the build",W.skin==nil)
+        m.atmosphere.phase="tempest"
+        for _=1,100 do Skin.tick(m,.1) end
+        check("decks soak in the tempest",math.abs(m.skins.wet-Skin.WET.tempest)<.01,m.skins.wet)
+        m.atmosphere.phase="hunt"
+        Skin.tick(m,1)
+        local drying=m.skins.wet
+        for _=1,300 do Skin.tick(m,.1) end
+        check("and dry slowly after it",drying>.9 and math.abs(m.skins.wet-Skin.WET.hunt)<.01,drying)
+
+        local spots={}
+        for i=1,60 do spots[i]={i*100,0,0,"mid"} end
+        local pm={dressSpots=spots,dressLamps={}}
+        for i=1,10 do
+            pm.dressLamps[i]={comp={K2_SetRelativeLocation=function(o,x) o.at=x.X end}}
+        end
+        local function lit()
+            local n,lo,hi={},1e9,0
+            for _,l in ipairs(pm.dressLamps) do if n[l.spot] then return -1 end n[l.spot]=true lo,hi=math.min(lo,l.spot),math.max(hi,l.spot) end
+            return lo,hi
+        end
+        Power.assign(pm,{X=0,Y=0,Z=0})
+        local lo,hi=lit()
+        check("lights sit on the nearest lamps",lo==1 and hi==10 and pm.lampEdge==1100,tostring(lo).."-"..tostring(hi))
+        local kept={}
+        for _,l in ipairs(pm.dressLamps) do kept[l]=l.spot end
+        Power.assign(pm,{X=950,Y=0,Z=0})
+        lo,hi=lit()
+        local still=0
+        for l,s in pairs(kept) do if l.spot==s then still=still+1 end end
+        check("they follow the player and never double up",lo>1 and hi-lo==9 and still>=5,string.format("%s-%s kept %d",tostring(lo),tostring(hi),still))
+        check("a light moves with its lamp",pm.dressLamps[1].comp.at==pm.dressLamps[1].spot*100)
+        FName=hadName
+    end)()
+
     F.clear(colStage)
     check("colossus clear removes activeMachine",Col.activeMachine==nil)
 end

@@ -11,6 +11,7 @@ local Dismantle=require("colossus_dismantle")
 local Collapse=require("colossus_collapse")
 local Fall=require("colossus_fall")
 local Anchor=require("colossus_anchor")
+local Skin=require("colossus_skin")
 local Atmosphere=require("colossus_atmosphere")
 local Warden=require("colossus_warden")
 local Boss=require("colossus_boss")
@@ -123,6 +124,7 @@ local C={
 
 local loadedClasses={}
 local fxClasses={}
+local skinMats={}
 local loadedMaterials={}
 local bayMaps,bayMats={},{}
 
@@ -159,6 +161,13 @@ function C.preload(s)
         fxClasses[kind]=cls
         if cls then W.pin(cls) end
     end
+    for _,kind in ipairs(Skin.NAMES) do
+        local path=FOLDER.."M_Fx_"..kind..".M_Fx_"..kind
+        local mat=lookupAsset(path,true)
+        if not W.valid(mat) and LoadAsset then pcall(function() mat=LoadAsset(path) end) end
+        skinMats[kind]=W.valid(mat) and mat or nil
+        if skinMats[kind] then W.pin(mat) end
+    end
     for slot,mi in pairs(SLOT_MATERIALS) do
         local path="/Game/CustomContent/Assets/MaterialInstances/"..mi.."."..mi
         local obj=StaticFindObject(path)
@@ -170,13 +179,20 @@ function C.preload(s)
     end
     for _,key in ipairs({"T_Cast_D","T_Plate_D","T_Cuff_D","T_Walk_D","T_Tide_D",
                          "T_Belt_D","T_Thigh_D","T_Shin_D","T_Bronze_D","T_Visor_D","T_Lichen_D",
-                         "T_Summit_D","T_Stair_D","T_Shutter_D"}) do
+                         "T_Summit_D","T_Stair_D","T_Shutter_D","T_Plate_N","T_Plate_R"}) do
         local tex=lookupAsset(FOLDER..key.."."..key,true)
         if not W.valid(tex) and LoadAsset then
             pcall(function() tex=LoadAsset(FOLDER..key.."."..key) end)
         end
         bayMaps[key]=W.valid(tex) and tex or nil
         if bayMaps[key] then W.pin(tex) end
+    end
+    for slot,h in pairs(Skin.HULL) do
+        if h.tex then
+            local tex=StaticFindObject("/Game/CustomContent/Assets/Textures/"..h.tex.."."..h.tex)
+            bayMaps[slot]=W.valid(tex) and tex or nil
+            if bayMaps[slot] then W.pin(tex) end
+        end
     end
     W.flushPins()
     Warden.preload()
@@ -187,13 +203,14 @@ end
 local coastalSlots=0
 local shellMaps={hull="T_Belt_D",hip="T_Belt_D",prow="T_Belt_D",stern="T_Belt_D",
                  upper="T_Thigh_D",lower="T_Shin_D"}
-local function bindBayMap(c,i,slot,map)
-    if not W.valid(bayMaps[map]) or not W.valid(loadedMaterials[slot]) then return end
-    local id=slot..map
+local function bindBayMap(c,i,slot,map,size)
+    if not W.valid(bayMaps[map]) then return end
+    local id=slot..map..(size and string.format("_%.1f_%.1f_%.1f",size.X,size.Y,size.Z) or "")
     local mid=bayMats[id]
-    if W.valid(mid) then
-        c:SetMaterial(i,mid)
-    else
+    if W.valid(mid) then c:SetMaterial(i,mid) return mid end
+    mid=Skin.hull(c,i,slot,map,skinMats,bayMaps,size)
+    if mid then bayMats[id]=mid return mid end
+    if W.valid(loadedMaterials[slot]) then
         mid=c:CreateDynamicMaterialInstance(i,loadedMaterials[slot],FName("None"))
         if W.valid(mid) then
             mid:SetTextureParameterValue(FName("Albedo"),bayMaps[map])
@@ -208,14 +225,15 @@ end
 -- Keep the existing collision slabs. The cube top spans one UV square.
 local function dressCitadelSlab(actor,role)
     local c=actor.StaticMeshComponent
+    local size=actor.GetActorScale3D and actor:GetActorScale3D()
     if role=="summit" then
-        bindBayMap(c,0,"Concrete","T_Summit_D")
+        bindBayMap(c,0,"Concrete","T_Summit_D",size)
     elseif role:find("^z4_flight") then
-        bindBayMap(c,0,"DeckSteel","T_Stair_D")
+        bindBayMap(c,0,"DeckSteel","T_Stair_D",size)
     elseif role:find("^z4_bridge") or role:find("^z4_pad") or role:find("^z4_entry") then
-        bindBayMap(c,0,"DeckSteel","T_Walk_D")
+        bindBayMap(c,0,"DeckSteel","T_Walk_D",size)
     elseif role:find("^z4_rail") then
-        bindBayMap(c,0,"DarkIron","T_Plate_D")
+        bindBayMap(c,0,"DarkIron","T_Plate_D",size)
     end
 end
 
@@ -283,6 +301,8 @@ local function applySlotMaterials(actor,key,m)
                 local plate=slot=="DarkIron" or slot=="SupportSteel" or slot=="DeckSteel"
                 map=plate and "T_Plate_D" or shellMaps[key] or "T_Cast_D"
             end
+            -- Bare iron and rust keep the game's own texture under the ship's finish.
+            if not map and W.valid(skinMats.Hull) and W.valid(bayMaps[name]) then map,slot=name,name end
             if map and W.valid(bayMaps[map]) and W.valid(loadedMaterials[slot]) then
                 local mid=bindBayMap(c,i,slot,map)
                 if W.valid(mid) then
@@ -1124,6 +1144,7 @@ function Colossus:reset(cycleConfig)
     Lantern.reset(self)
     Shake.reset(self)
     Fall.reset(self)
+    Skin.reset(self)
     Anchor.reset(self)
     shutterPose(self,nil,true)
     Loco.reset(self.loco,"stride")
@@ -1161,6 +1182,7 @@ function Colossus:clear()
     Lantern.clear(self)
     Shake.clear(self)
     Anchor.clear(self)
+    Skin.clear(self)
     Fall.clear(self)
     Life.clear(self)
     Fx.clear(self)
@@ -1364,11 +1386,12 @@ function Colossus:tick(p,pos,dt,ground,runState)
         end
         Collapse.tick(p,self,pos,ground,dt,runState)
     end
-    Power.tick(self,p,dt)
+    Power.tick(self,p,dt,pos)
     Lantern.tick(self,p,pos,dt,runState)
     Shake.tick(self,p,pos,ground,dt,runState)
     Anchor.tick(self,p,pos,dt,runState)
     Fall.tick(self,p,pos,dt)
+    Skin.tick(self,dt)
     Life.tick(self,p,pos,dt)
     fallLocks(self,p,dt)
     -- Footfall VFX & attenuated deep coastal bass impacts + bay water splash.
@@ -1537,6 +1560,7 @@ function C.build(p,f)
         return W.box(p,pos,proxySize or v(118,22,168),proxyMat or "hullDark",isSolid,false,rot)
     end
 
+    Skin.open(self,skinMats)
     local hp,hr=self:getHullFrame()
 
     -- 1. Midship Hull Root (BP_Colossus_HullBay, 44 x 68 x 28 m, roof Z=0)
@@ -1769,6 +1793,8 @@ function C.build(p,f)
     Life.build(self,p)
     Fall.build(self,p)
     Anchor.build(self,p,keep)
+    Skin.close()
+    Skin.adopt(self,bayMats)
     Lantern.build(self,p,keep)
     Shake.build(self)
     Power.build(self,p,loadedClasses)

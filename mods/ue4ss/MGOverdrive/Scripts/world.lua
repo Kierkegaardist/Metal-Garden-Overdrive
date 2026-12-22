@@ -474,6 +474,7 @@ function W.box(p,pos,size,mat,solid,cylinder,pitch)
     c:SetGenerateOverlapEvents(false)
     if W.valid(m) then c:SetMaterial(0,m) end
     b:SetActorScale3D(v(size.X/100,size.Y/100,size.Z/100))
+    if W.skin and not cylinder then W.skin(c,materials[mat] or industrial[mat],size) end
     return b
 end
 function W.destroy(b) if W.valid(b) then b:K2_DestroyActor() end end

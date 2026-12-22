@@ -334,7 +334,28 @@ function Loco.setCollapse(self,active,progress)
     end
 end
 
+-- How far over the hull has gone, 0..1. It hangs, gives, and hangs again: one
+-- drop for each of the last four beats of the collapse.
+Loco.LURCH={{.25,.022,.02,.12},{.44,.022,.17,.34},{.64,.024,.40,.62},{.84,.032,.68,.95}}
+function Loco.lurch(u)
+    local pu,pf=0,0
+    for _,b in ipairs(Loco.LURCH) do
+        if u<b[1] then return pf+(b[3]-pf)*(u-pu)/(b[1]-pu) end
+        if u<b[1]+b[2] then
+            local t=(u-b[1])/b[2]
+            return b[3]+(b[4]-b[3])*t*t
+        end
+        pu,pf=b[1]+b[2],b[4]
+    end
+    return pf+(1-pf)*math.min(1,(u-pu)/(1-pu))
+end
+
 function Loco.setWreckage(self,active,progress)
+    -- The wreck settles out of whatever pose the fall had reached.
+    if active and not self.wreckageActive then
+        local c=self.collapseActive and self.colPose or {0,0,0}
+        self.wreckFrom={c[1],c[2],c[3],progress or 0}
+    end
     self.wreckageActive=active==true
     self.wreckageProgress=clamp(progress or 0,0,1)
     if self.wreckageActive then
@@ -489,16 +510,19 @@ function Loco.step(self,dt,sampleGround)
     -- or settled navigable half-submerged Living Wreckage pose after the player escapes.
     local colPitch,colRoll,colDrop=0,0,0
     if self.wreckageActive then
-        local wu=smoothstep(self.wreckageProgress or 0)
-        colPitch=-5.0*wu -- combines with -6.0 deg kneel for -11.0 deg total settled pitch
-        colRoll=22.0*wu
-        colDrop=2600*wu
+        local from=self.wreckFrom or {0,0,0,0}
+        local wu=smoothstep(((self.wreckageProgress or 0)-from[4])/math.max(.001,1-from[4]))
+        if (self.wreckageProgress or 0)>=1 then wu=1 end
+        colPitch=from[1]+(-5.0-from[1])*wu -- combines with -6.0 deg kneel for -11.0 deg total settled pitch
+        colRoll=from[2]+(22.0-from[2])*wu
+        colDrop=from[3]+(2600-from[3])*wu
     elseif self.collapseActive then
-        local cu=smoothstep(self.collapseProgress or 0)
+        local cu=Loco.lurch(self.collapseProgress or 0)
         local tremor=math.sin((self.collapseProgress or 0)*95)*1.2*(1-0.4*cu)
         colPitch=-14.0*cu+tremor*0.4
         colRoll=32.0*cu+tremor
         colDrop=5500*cu*cu
+        self.colPose={colPitch,colRoll,colDrop}
     end
 
     -- Monumental stride heave, gentle pitch & roll, plus permanent battle-damage list, stagger & collapse.

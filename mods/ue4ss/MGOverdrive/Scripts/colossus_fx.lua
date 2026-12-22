@@ -6,7 +6,7 @@ local W=require("world")
 local L=require("colossus_loco")
 
 local Fx={}
-Fx.BUDGET=80
+Fx.BUDGET=132
 Fx.NAMES={"Plume","Fall","Ember","Gull","Rain","Beam","Ripple"}
 
 local Handle={}
@@ -80,11 +80,19 @@ function Fx.make(m,kind,opt)
     local h=setmetatable({actor=a,mid=mid,sent={},clock=0,on=true},Handle)
     if opt.parent~=false then
         local to=opt.parent or m.hullRoot
-        if W.valid(to) then a:K2_AttachToActor(to,FName("None"),1,1,1,false) end
+        if W.valid(to) then
+            a:K2_AttachToActor(to,FName("None"),1,1,1,false)
+            -- Smoke rises straight up however far the ship has rolled.
+            if (kind=="Plume" or kind=="Ember" or kind=="Gull") and c.SetAbsolute then
+                c:SetAbsolute(false,true,false)
+                c:K2_SetWorldRotation({Pitch=0,Yaw=0,Roll=0},false,{},true)
+            end
+        end
     end
     for k,x in pairs(opt.set or {}) do
         if type(x)=="table" then h:vec(k,x[1],x[2],x[3]) else h:set(k,x) end
     end
+    if opt.wide then c:SetBoundsScale(opt.wide) end
     if opt.scale then a:SetActorScale3D(opt.scale) end
     if opt.hidden then h:show(false) end
     return h

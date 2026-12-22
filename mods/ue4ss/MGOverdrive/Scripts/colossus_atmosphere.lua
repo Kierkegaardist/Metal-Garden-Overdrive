@@ -36,8 +36,8 @@ Atm.PHASES={
         furnaceScale=1.65,stormVol=0.46,musicPart=2,lightningInterval=6.5,
     },
     collapse={
-        d=0.042,h=0.130,col={0.060,0.030,0.022},dc={0.46,0.13,0.03},de=3,
-        sun=1.6,sc={1,0.48,0.24},sky=0.66,kc={1,0.74,0.60},
+        d=0.030,h=0.145,col={0.020,0.025,0.036},dc={0.74,0.19,0.04},de=4,
+        sun=2.4,sc={1,0.46,0.20},sky=0.72,kc={0.62,0.78,1},
         furnaceScale=1.80,stormVol=0.42,musicPart=2,lightningInterval=5.5,
     },
     wreckage={

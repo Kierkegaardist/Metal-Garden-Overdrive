@@ -5,6 +5,7 @@
 local W=require("world")
 local L=require("colossus_loco")
 local Records=require("records")
+local Fall=require("colossus_fall")
 local v,add,len=W.v,W.add,W.len
 
 local Collapse={}
@@ -72,7 +73,36 @@ local function shearActor(p,m,co,actor,vel,size,mat)
     local wp=actor.K2_GetActorLocation and W.copy(actor:K2_GetActorLocation()) or m:getDeckPoint(v(0,0,2000))
     W.vfx(p,"wallBreak",wp,2.2)
     W.vfx(p,"mechBoom",wp,2.0)
+    local sp=v(9+(#co.sheared*7)%11,(#co.sheared*5)%9-4,14-(#co.sheared*13)%29)
+    if Fall.loose(m,p,actor,vel or v(220,380,180),sp) then return end
     spawnDebris(p,co,wp,size or v(360,240,220),mat or "iron",vel or v(220,380,180),v(110,75,65))
+end
+
+-- A leg gives: everything drops, rolls and is caught again.
+local function lurch(m,runState,k)
+    local b=m.loco.suspension
+    if b then b.hv=b.hv-260*k b.rv=b.rv+2.2*k b.pv=b.pv-1.1*k end
+    if runState then runState.dip=math.max(runState.dip or 0,2.2*k) end
+end
+
+-- The forty-two metre load goes into the bay, falls and buckets and all, and
+-- the bow springs up without it.
+function Collapse.dropGrab(p,m,co)
+    if not W.valid(m.grab) then return end
+    local riders={}
+    for _,j in ipairs(m.jaws or {}) do riders[#riders+1]=j.actor end
+    if not Fall.loose(m,p,m.grab,v(0,0,-60),v(3,2,5),{com=v(0,0,-3700),riders=riders,force=1,radius=650,ttl=16}) then return end
+    for _,a in ipairs({m.grab,table.unpack(riders)}) do
+        hide(a,true)
+        enableCol(a,false)
+        co.sheared[#co.sheared+1]=a
+    end
+    local at=W.copy(m.grab:K2_GetActorLocation())
+    W.vfx(p,"sparks",at,5)
+    W.fxAt(p,"metalScreech",at,.5,1,"fall_grab")
+    W.fxAt(p,"impactLarge",at,.5,1,"fall_grab_snap")
+    local b=m.loco.suspension
+    if b then b.pv=b.pv+4.5 end
 end
 
 function Collapse.build(m,p,keep)
@@ -123,6 +153,7 @@ end
 function Collapse.clearDebris(co)
     if not co then return end
     for _,d in ipairs(co.debris or {}) do
+        Fall.destroy(d)
         W.destroy(d.actor)
     end
     co.debris={}
@@ -207,7 +238,9 @@ function Collapse.finishEscape(p,m,exitName)
     co.escaped=true
     co.active=false
     co.wreckage=true
-    co.wreckProgress=math.max(0.25,m.loco.collapseProgress or 0.25)
+    -- From a deep roll it takes longer to come back up and lie still.
+    co.wreckProgress=0
+    co.wreckTime=4.5+2.5*L.lurch(m.loco.collapseProgress or 0)
     co.wreckSettled=false
     co.wreckSmokeAt=(m.time or 0)+0.6
     co.wreckSparkAt=(m.time or 0)+1.1
@@ -297,8 +330,11 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         local d=co.debris[i]
         d.age=d.age+dt
         if d.age>=d.ttl or not W.valid(d.actor) then
+            Fall.destroy(d)
             W.destroy(d.actor)
             table.remove(co.debris,i)
+        elseif d.real then
+            Fall.tumble(m,p,d,pos,dt)
         else
             d.vel.Z=d.vel.Z-980*dt
             d.pos=add(d.pos,d.vel,dt)
@@ -320,7 +356,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         -- keep smoking ruins, crackling sparks, and coastal surf alive while the player explores.
         if co.wreckage then
             if co.wreckProgress<1 then
-                co.wreckProgress=math.min(1,co.wreckProgress+dt/4.5)
+                co.wreckProgress=math.min(1,co.wreckProgress+dt/(co.wreckTime or 4.5))
                 L.setWreckage(m.loco,true,co.wreckProgress)
                 if co.wreckProgress>=1 and not co.wreckSettled then
                     co.wreckSettled=true
@@ -379,6 +415,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         local rz=400+((math.floor(co.elapsed*7)%4)*1400)
         local bp=m:getDeckPoint(v(rx,ry,rz))
         W.vfx(p,"mechBoom",bp,2.2+u)
+        Fall.blast(m,p,bp,.8+u)
         W.fxAt(p,"explosion",bp,0.68-0.15*u,0.85,"col_col_boom")
         if runState and pos and len(add(pos,bp,-1))<22000 then
             runState.dip=math.max(runState.dip or 0,2.2+1.8*u)
@@ -389,6 +426,12 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
     local t1,t2,t3,t4,t5=co.duration*0.09,co.duration*0.25,co.duration*0.44,co.duration*0.64,co.duration*0.84
     if co.beat<1 and co.elapsed>=t1 then
         co.beat=1
+        if W.valid(m.lens) then
+            -- The lamp house goes over the side with its own glass still in it.
+            local out=m:getDeckPoint(v(-920,3000,14860))
+            local d=add(out,m:getDeckPoint(v(-920,-20,14860)),-1)
+            Fall.loose(m,p,m.lens,v(d.X*.36,d.Y*.36,520),v(24,7,31),{force=1})
+        end
         if m.zone4 and m.zone4.spire then
             shearActor(p,m,co,m.zone4.spire,v(180,520,260),v(420,420,1600),"iron")
         end
@@ -398,6 +441,8 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         print(string.format("[Colossus] collapse beat 1: Crown spire shearing off (%.0fs left)\n",co.left))
     elseif co.beat<2 and co.elapsed>=t2 then
         co.beat=2
+        lurch(m,runState,1)
+        Collapse.dropGrab(p,m,co)
         if m.zone4 and m.zone4.routes then
             for _,s in ipairs({1,-1}) do
                 local rt=m.zone4.routes[s]
@@ -411,6 +456,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         print(string.format("[Colossus] collapse beat 2: Zone 4 flying bridges snapped (%.0fs left)\n",co.left))
     elseif co.beat<3 and co.elapsed>=t3 then
         co.beat=3
+        lurch(m,runState,1.3)
         if m.zone4 and m.zone4.routes then
             for _,s in ipairs({1,-1}) do
                 local rt=m.zone4.routes[s]
@@ -428,6 +474,7 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         print(string.format("[Colossus] collapse beat 3: Upper bell towers buckling & legs giving way (%.0fs left)\n",co.left))
     elseif co.beat<4 and co.elapsed>=t4 then
         co.beat=4
+        lurch(m,runState,1.7)
         if m.zone and m.zone.routes then
             for _,s in ipairs({1,-1}) do
                 local rt=m.zone.routes[s]
@@ -441,6 +488,8 @@ function Collapse.tick(p,m,pos,ground,dt,runState)
         print(string.format("[Colossus] collapse beat 4: Undercarriage suspension bridges snapped (%.0fs left)\n",co.left))
     elseif co.beat<5 and co.elapsed>=t5 then
         co.beat=5
+        lurch(m,runState,2.4)
+        Fall.chain(m)
         W.vfx(p,"megaBoom",m:getDeckPoint(v(3200,0,800)),3.2)
         W.vfx(p,"megaBoom",m:getDeckPoint(v(-3200,0,800)),3.2)
         W.fxAt(p,"foghorn2",hullPos,0.44,1.0,"col_beat5_horn")

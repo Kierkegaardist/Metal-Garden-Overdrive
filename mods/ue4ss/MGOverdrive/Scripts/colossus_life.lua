@@ -18,7 +18,7 @@ Life.AIR={
     dusk=    {shade={.026,.025,.034},sun={.27,.10,.04},foam={.25,.21,.20},wind={2700,1000,0},rain=0,   flock=0},
     squall=  {shade={.040,.052,.058},sun={.07,.10,.11},foam={.24,.29,.30},wind={4600,1800,0},rain=.75, flock=.25},
     tempest= {shade={.014,.019,.028},sun={.04,.06,.09},foam={.12,.15,.19},wind={5600,2200,0},rain=1,   flock=.45},
-    collapse={shade={.030,.018,.015},sun={.34,.11,.04},foam={.22,.15,.12},wind={4200,1700,0},rain=.35, flock=1},
+    collapse={shade={.020,.018,.021},sun={.36,.11,.035},foam={.23,.19,.18},wind={4200,1700,0},rain=.35, flock=1},
     wreckage={shade={.062,.070,.080},sun={.52,.40,.27},foam={.40,.41,.41},wind={1500, 600,0},rain=0,   flock=0},
 }
 Life.CROWN=2.9     -- seconds a splash stands
@@ -160,11 +160,14 @@ function Life.tick(m,p,pos,dt)
     end
 
     for _,w in ipairs(life.wounds) do
-        local on=w.sys.destroyed and dead==0
+        local wreck=m.stage=="escaped"
+        local on=w.sys.destroyed and (dead==0 or wreck and m:getDeckPoint(w.sys.off).Z>m:toWorld(v(0,0,L.SEABED_Z)).Z+150)
         if on then
             -- Fierce for a few seconds, then a steady oil fire.
             local age=m.time-((m.dismantle.splits or {})[w.sys.id] or m.time)
             w.heat=1+2.2*math.exp(-age*.35)+.25*math.sin(m.time*3.1+w.sys.off.X)
+            -- The wreck smoulders on for as long as anyone is there to look.
+            if wreck then w.heat=w.heat*(.3+.7*math.exp(-(m.fall and m.fall.wake or 0)*.06)) end
             w.smoke:run(dt,.11) lit(w.smoke,.55) wind(w.smoke,.55)
             w.smoke:vec("Heat",5.5*w.heat,5.5*w.heat,5.5*w.heat)
             w.smoke:vec("Glow",.30*w.heat,.10*w.heat,.015*w.heat)

@@ -144,7 +144,7 @@ function Shake.tick(m,p,pos,ground,dt,runState)
     -- Water finds the low side.
     local roll=m.loco.shakeRoll or 0
     for s,h in pairs(sh.sheets) do
-        local low=clamp((roll*s-2.5)/5,0,1)
+        local low=math.max(clamp((roll*s-2.5)/5,0,1),m.fall and m.fall.pour or 0)
         h.wet=(h.wet or 0)+(low-(h.wet or 0))*(1-math.exp(-dt*(low>(h.wet or 0) and 5 or 2)))
         h:show(h.wet>.03)
         if h.on then

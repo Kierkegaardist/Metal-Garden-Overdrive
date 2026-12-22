@@ -1,4 +1,4 @@
-# Metal Garden Overdrive — Unreleased (The Scrape: light, water and a machine that fights back)
+# Metal Garden Overdrive — v0.7.0 Release Notes (The Scrape: light, water and a machine that fights back)
 
 ## What changed
 

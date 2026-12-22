@@ -1,17 +1,17 @@
 ﻿# Metal Garden Overdrive
 
-**[Download Metal Garden Overdrive v0.6.1 (The Scrape)](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.6.1/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Release notes](RELEASE_NOTES.md) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
+**[Download Metal Garden Overdrive v0.7.0 (The Scrape)](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.7.0/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Release notes](RELEASE_NOTES.md) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
 
-![The Scrape striding across Breakwater bay](docs/trailer.gif)
+![The Scrape wakes, crosses Breakwater bay in a storm and goes down](docs/trailer.gif)
 
-Overdrive adds one challenge to the main menu of [Metal Garden](https://store.steampowered.com/app/3539440/): **The Scrape**, a walking brutalist-cathedral super-giant striding across Breakwater bay through an escalating coastal storm. Grapple onto it from the surf, cripple its legs or ride the swinging bell pendulum to board, breach the boiler shortcuts, set off deck ordnance, fight the **Iron Warden** on its back, dismantle its four fortress systems in any order, detonate the Crown Citadel and escape **The Great Collapse** before it goes down.
+Overdrive adds one challenge to the main menu of [Metal Garden](https://store.steampowered.com/app/3539440/): **The Scrape**, a walking brutalist-cathedral super-giant striding across Breakwater bay through an escalating coastal storm. It is asleep on its knees when you find it. Stay out of its lantern beam, grapple onto it from the surf, cripple its legs or ride the swinging bell pendulum to board, breach the boiler shortcuts, set off deck ordnance, fight the **Iron Warden** on its back, dismantle its four fortress systems in any order, detonate the Crown Citadel and escape **The Great Collapse** before it goes down.
 
 | Menu entry | What to expect |
 | --- | --- |
 | **Overdrive The Scrape** | The full fight: defenders, the Iron Warden, the Bow Eye, the Great Bell, dismantling and the Great Collapse. |
 | **Overdrive The Scrape (Impervious)** | The same giant on the same bay with the fighting switched off. Nothing attacks you and nothing on it can be hurt. Watch it walk, grapple on, climb it and ride it. Press **K** to make it kneel. |
 
-**Honest status:** the fight's newest mechanics (Bow Eye beam, Great Bell toll, stern jetwash, boiler cavern) are rough. Their warnings don't clearly match what actually hurts you yet, so expect hits that feel unfair. A readability pass is planned. Until then, the Impervious version is the best way to enjoy the giant itself.
+**Honest status:** the boss attacks were rebuilt so that what you see is what hits you, and the ship's walls, pipes and gaps are solid where they look solid. It has passed automated runs in the real game, but nobody has playtested this version yet, so the balance is a guess. If you just want to enjoy the giant, play the Impervious version.
 
 ## Install
 

@@ -91,6 +91,7 @@ local BP_NAMES={
     dressKnee="BP_Fx_DressKnee",
     dressBridge="BP_Fx_DressBridge",
     dressHoist="BP_Fx_DressHoist",
+    dressPit="BP_Fx_DressPit",
 }
 local SLOT_MATERIALS={
     Concrete="MI_Cement_06",
@@ -1529,6 +1530,7 @@ function C.build(p,f)
     self.frameKit=loadedClasses.frame and true or false
     self.spawnPart=spawnPart
     self.lockPlate=loadedClasses.LockPlate~=nil
+    self.pitGrate=loadedClasses.dressPit~=nil
     self.dressHatch=function(a,mat)
         if W.valid(a) and a.StaticMeshComponent then
             local c=a.StaticMeshComponent

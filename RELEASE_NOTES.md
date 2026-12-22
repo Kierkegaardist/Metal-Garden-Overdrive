@@ -9,23 +9,23 @@
 - **The Eye and the bells were rebuilt around what you can see.** The light that hurts is the light on the ground, and the plates that hurt are the plates that move.
 - **A new finale.** The hull goes down in lurches, real parts tear off and fall, fire takes the decks one stretch at a time and the sea stands up where it lands.
 - **New surfaces on the whole ship.** Board-marked concrete, worn plate and rust with real relief, shade and shine. In the storm the decks darken, puddle and ring with rain.
-- **200 working lamps,** pipe runs, chains and cables on every deck. Break a system and its circuit goes dark. Shoot a lamp and it stays out.
-- **The Keel Bell takes the lights with it.** Each hammer blow drags every lamp on the ship down, deeper each time, while steam and furnace light come up through the opening hatches. Then it goes black and the lids slam. You can count it whichever way you face.
-- **A real underside.** The hull you cross the bay under has frames, pipe trunks, ash doors over the furnaces, chains and floodlights. Every beam on the ship is riveted steel instead of a stretched block.
+- **300 working lamps,** pipe runs, chains and cables on every deck. Break a system and its circuit goes dark. Shoot a lamp and it stays out.
+- **The Keel Bell takes the lights with it.** Each hammer blow drags every lamp on the ship down, deeper each time, while the hatches open on beds of coals that burn brighter with every beat. Then it goes black and the lids slam. You can count it whichever way you face.
+- **A real underside.** The hull you cross the bay under has frames, pipe trunks, ash doors over the furnaces, chains and floodlights. So does every landing, catwalk, hoist and chute you hook past on the way up, and the lamps on the moving ones move with them. Every beam on the ship is riveted steel instead of a stretched block.
 - **Living air and water.** Smoke that thickens with the engines, water sheeting off lifted feet, gulls that scatter, wounds that burn for the rest of the fight.
-- The custom package is smaller than before (57 MB, was 69 MB).
+- The custom package is smaller than before (65 MB, was 69 MB).
+- **Fixed a rare crash at the main menu.** The mod ran a menu timer on the wrong thread. This is the crash older builds had too.
 
 ## Known problems
 
 - No human playtest yet. All checks are automated runs plus screenshots.
-- Rare crash inside UE4SS: once in about 35 automated runs, when leaving the main menu. Older builds crashed the same way in four runs. The cause isn't known.
 - The collapse can drop a frame or two (30 to 45 ms) as each big part breaks away.
 
 ## Checks
 
-- 1,527 offline Lua 5.4 checks (1,326 course + 201 unit), 0 failures.
+- 1,543 offline Lua 5.4 checks (1,341 course + 202 unit), 0 failures.
 - Live automated runs of the boss, collapse, finale, anchor, Shake and Lantern exited cleanly with the real save untouched.
-- 13.7 ms a frame at the 144 cap on the test PC. The 30 and 60 caps hold.
+- 14.3 ms a frame at the 144 cap on the test PC. The 30 and 60 caps hold.
 
 ---
 

@@ -2483,6 +2483,13 @@ do
         W.box=was
         pm.loco={}
         Power.reset(pm)
+        local tint
+        pm.circuits={pit={mid={IsValid=function() return true end,SetVectorParameterValue=function(_,_,c) tint=c end}}}
+        Power.coals(pm,Power.EMBER*.12)
+        local dull=tint
+        Power.coals(pm,Power.EMBER)
+        check("the coals go from dull red to orange as a hatch opens",dull.R<tint.R and dull.G/dull.R<.15 and tint.G/tint.R>.2 and tint.G<tint.R*.4)
+        check("the coals are not on the ship's lamp circuits",Power.group(pm,"dressPit",W.v(0,0,0))=="pit")
         check("a restart mends every lamp",pm.smashed==nil and pm.soot[1].hid==true)
         FName=hadName
     end)()

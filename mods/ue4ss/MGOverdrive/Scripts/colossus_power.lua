@@ -16,6 +16,7 @@ Power.STAND=5.0      -- when it starts to rise
 -- What goes dark with each system.
 Power.CIRCUIT={tracking={"fore"},cooling={"mid"},hoist={"aft"},drive={"leg1","leg2","leg3","leg4"}}
 Power.GLOW=15
+Power.EMBER=.55      -- the coals under the bell hatches, wide open
 Power.WATTS=24000
 Power.LIGHTS=26
 Power.REACH=1900
@@ -25,6 +26,7 @@ Power.SMASHED=24     -- burnt-out lamps kept on show at once
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 
 function Power.group(m,key,pos)
+    if key=="dressPit" then return "pit" end   -- the coals under the bell hatches
     if key=="foot" or key=="lower" or key=="upper" or key=="kneeDeck" or key=="dressKnee" then
         local best,near=1,1e12
         for i,leg in ipairs(m.loco.legs) do
@@ -45,6 +47,17 @@ local function paint(c,k)
     if W.valid(c.mid) and c.mid.SetVectorParameterValue then
         local g=Power.GLOW*k
         c.mid:SetVectorParameterValue(FName("Color Tint"),{R=g,G=.52*g,B=.19*g,A=1})
+    end
+end
+
+-- The coals are fire, not a lamp: the bell feeds them while everything else sags.
+function Power.coals(m,k)
+    local c=m.circuits and m.circuits.pit
+    if not c then return end
+    c.level=k
+    if W.valid(c.mid) and c.mid.SetVectorParameterValue then
+        -- Dull red at first, orange once the air gets in.
+        c.mid:SetVectorParameterValue(FName("Color Tint"),{R=k,G=k*(.10+.16*math.min(1,k/Power.EMBER)),B=.02*k,A=1})
     end
 end
 

@@ -22,7 +22,7 @@ Boss.ACTOR_BUDGET=16
 Boss.BEAT=0.8              -- rattle, lift, slam
 Boss.TOLL=2.4              -- feet are read on this frame and no other
 Boss.SEAM=v(660,600,0)     -- hatch lattice, fixed to the hull
-Boss.PIT_WATTS=60000       -- furnace light through an open hatch
+Boss.PIT_WATTS=42000       -- furnace light through an open hatch
 Boss.PIT_REACH=1300
 Boss.BOW_HOLD=3.6          -- the cut has cooled before anything else may start
 Boss.FIRST_BOW_HOLD=5.0
@@ -349,6 +349,10 @@ local function place(m,slot,i,p,pos,rot,size,mat)
             slot[i]=m.spawnTransient("LockPlate",pos,rot,size,mat,false)
             return
         end
+        if mat=="metalBlack" and m.pitGrate then
+            slot[i]=m.spawnTransient("dressPit",pos,rot,size,mat,false)
+            return
+        end
         slot[i]=W.box(p,pos,size,mat,false,false,rot)
         if m.dressHatch then m.dressHatch(slot[i],mat) end
     elseif a.K2_SetActorLocationAndRotation then
@@ -357,6 +361,9 @@ local function place(m,slot,i,p,pos,rot,size,mat)
 end
 local function drawSeams(m,b,p,pose)
     local hp,hr=m:getHullFrame()
+    -- Air gets to the coals as the lid climbs. The slam chokes them.
+    local Power=require("colossus_power")
+    Power.coals(m,Power.EMBER*(pose.sink and 1-pose.sink/16 or (.12+.88*math.min(1,pose.lift/26))*(.9+.1*math.sin((m.time or 0)*9))))
     for _,s in ipairs(b.bellSites) do
         if s.hatch then
             local a=math.rad(pose.lift)
@@ -389,8 +396,9 @@ local function openPit(m,b,p,pos)
     if best and W.valid(c) then
         if c.SetAttenuationRadius then c:SetAttenuationRadius(Boss.PIT_REACH) end
         if c.SetVolumetricScatteringIntensity then c:SetVolumetricScatteringIntensity(0.25) end
+        if c.SetSpecularScale then c:SetSpecularScale(0.2) end
         if b.bellLight.K2_SetActorLocation then
-            b.bellLight:K2_SetActorLocation(m:getDeckPoint(add(best.off,v(-best.out*66,0,7))),false,{},true)
+            b.bellLight:K2_SetActorLocation(m:getDeckPoint(add(best.off,v(-best.out*96,0,88))),false,{},true)
         end
     end
 end

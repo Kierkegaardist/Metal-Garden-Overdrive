@@ -243,10 +243,11 @@ local function illuminate(p,g,m,t,grip)
         wp=run<1 and add(far,add(glove,far,-1),run*run) or add(glove,add(wp,glove,-1),(since-0.3)/0.12)
     end
     if not W.valid(g.odLight) then
-        g.odLight=W.lamp(p,wp,{R=1,G=0.89,B=0.32,A=1},78,0)
-        -- It gilds the gun. In fog or steam it would hang there as a glowing ball.
+        g.odLight=W.lamp(p,wp,{R=1,G=0.74,B=0.27,A=1},78,0)
+        -- It gilds the gun. Lit fog or steam would hang there as a glowing ball.
         local bulb=g.odLight.PointLightComponent
         if W.valid(bulb) and bulb.SetVolumetricScatteringIntensity then bulb:SetVolumetricScatteringIntensity(0) end
+        if W.valid(bulb) and bulb.SetAffectTranslucentLighting then bulb:SetAffectTranslucentLighting(false) end
     end
     local a=g.odLight
     if W.valid(a) then

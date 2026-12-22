@@ -54,8 +54,17 @@ end
 local function fade(p,to)
     pcall(function() p.Controller.PlayerCameraManager:StartCameraFade(1-to,to,0.3,BLACK,false,true) end)
 end
+-- Timers stay on the game thread. LoopAsync and ExecuteWithDelay run their Lua on
+-- another thread, inside the same Lua state the game thread is busy in, and that
+-- crashed the game about once in thirty launches (seen in the crash dumps).
 local function later(ms,fn)
-    ExecuteWithDelay(ms,function() ExecuteInGameThread(fn) end)
+    if ExecuteInGameThreadWithDelay then ExecuteInGameThreadWithDelay(ms,fn)
+    else ExecuteWithDelay(ms,function() ExecuteInGameThread(fn) end) end
+end
+local polling=false
+local function every(ms,fn)
+    if LoopInGameThreadWithDelay then LoopInGameThreadWithDelay(ms,fn)
+    else LoopAsync(ms,function() ExecuteInGameThread(fn) return false end) end
 end
 
 local function finish(why)
@@ -200,14 +209,14 @@ return function(fn)
         generation=p
         if inMenu and phase=="menu" then
             menuPawn=p
-            LoopAsync(350,function()
-                if generation~=p then return true end
-                if phase~="menu" then return false end
-                ExecuteInGameThread(function()
-                    if generation==p and phase=="menu" and p:IsValid() then menu(p) end
+            if not polling then
+                -- One poll for the whole session; it idles outside the menu.
+                polling=true
+                every(350,function()
+                    local at=menuPawn
+                    if at and generation==at and phase=="menu" and at:IsValid() then menu(at) end
                 end)
-                return false
-            end)
+            end
         end
     end)
     -- For tools/tests only. The menu row is the real entry point.

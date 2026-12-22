@@ -314,9 +314,13 @@ function sys:SaveGameToSlot(obj,slot)
     return true
 end
 local queue={}
-function ExecuteWithDelay(ms,fn) queue[#queue+1]={ms,fn} end
+-- Lua on UE4SS's async thread corrupts the state the game thread is using.
+function ExecuteWithDelay() error("async timer: use ExecuteInGameThreadWithDelay") end
+function ExecuteInGameThreadWithDelay(ms,fn) queue[#queue+1]={ms,fn} end
 function ExecuteInGameThread(fn) fn() end
-function LoopAsync() end
+function LoopAsync() error("async loop: use LoopInGameThreadWithDelay") end
+local polls={}
+function LoopInGameThreadWithDelay(_,fn) polls[#polls+1]=fn end
 local function flush(limit)
     local i=1
     while i<=#queue do
@@ -422,7 +426,6 @@ do
         if cls=="BP_GameInstance_C" then return gi end
         if cls=="MainMenu_C" then return menu end
     end
-    function LoopAsync(_,fn) fn() end
     function FText(x) return str(x) end
     function sys:Create()
         local w=actor("MainMenuLevel",51+#rows)
@@ -432,6 +435,9 @@ do
         return w
     end
     restart(menuPawn)
+    restart(menuPawn)
+    check("one menu poll per session, on the game thread",#polls==1,#polls)
+    polls[1]()
     check("public menu shows only The Scrape and its impervious version",#rows==2 and rows[1]["Main Menu Text"]:ToString()=="Overdrive The Scrape" and rows[2]["Main Menu Text"]:ToString()=="Overdrive The Scrape (Impervious)")
     local click=hooks["/Game/CustomContent/Player/UI/Widget_MainSelection.Widget_MainSelection_C:Call Button Click"]
     queue={}
@@ -441,7 +447,7 @@ do
     restart(campaign)
     hooks[tickKey](param(campaign),param(0.016))
     check("The Scrape row routes to colossus",api.phase()=="playing" and selectedLayout==require("colossus"))
-    restart(menuPawn)
+    restart(menuPawn) polls[1]()
     check("return from The Scrape",#rows==2 and not require("guard").armed())
     queue={}
     click(param(rows[2]))
@@ -449,7 +455,7 @@ do
     restart(campaign)
     hooks[tickKey](param(campaign),param(0.016))
     check("impervious row routes to the impervious layout",api.phase()=="playing" and selectedLayout==require("scrape_impervious"))
-    restart(menuPawn)
+    restart(menuPawn) polls[1]()
     check("return from impervious Scrape",#rows==2 and not require("guard").armed())
     -- MG_PLAYTEST=1 puts the playtest maps back on a fresh menu build.
     api.setPlaytest(true)
@@ -459,7 +465,7 @@ do
         Widget_MainSelection_160=menu.Widget_MainSelection_160,
         GetAddress=function() return 43 end,
     },{__index=actor("MainMenuLevel",43)})
-    restart(menuPawn)
+    restart(menuPawn) polls[1]()
     check("playtest menu adds three rows",#rows==5 and rows[1]["Main Menu Text"]:ToString()=="Overdrive The Stack" and rows[2]["Main Menu Text"]:ToString()=="Overdrive The Pit" and rows[3]["Main Menu Text"]:ToString()=="Overdrive The Breakwater" and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Scrape" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Scrape (Impervious)")
     for _,i in ipairs({4,3,2,1}) do
         queue={}
@@ -470,7 +476,7 @@ do
         hooks[tickKey](i>=3 and param(campaign) or wrap,param(0.016))
         local expected=i==4 and require("colossus") or i==3 and require("spillway") or i==2 and require("pit") or nil
         check("menu routes row "..i,api.phase()=="playing" and selectedLayout==expected)
-        restart(menuPawn)
+        restart(menuPawn) polls[1]()
         check("return from row "..i,#rows==5 and not require("guard").armed())
     end
     -- Opting into legacy Dredger restores the 5th menu row on a fresh menu build.
@@ -481,7 +487,7 @@ do
         Widget_MainSelection_160=menu.Widget_MainSelection_160,
         GetAddress=function() return 42 end,
     },{__index=actor("MainMenuLevel",42)})
-    restart(menuPawn)
+    restart(menuPawn) polls[1]()
     check("legacy Dredger opt-in restores the Dredger row",#rows==6 and rows[4]["Main Menu Text"]:ToString()=="Overdrive The Dredger" and rows[5]["Main Menu Text"]:ToString()=="Overdrive The Scrape")
     queue={}
     click(param(rows[4]))
@@ -489,7 +495,7 @@ do
     restart(campaign)
     hooks[tickKey](param(campaign),param(0.016))
     check("legacy Dredger row routes to dredger",api.phase()=="playing" and selectedLayout==require("dredger"))
-    restart(menuPawn)
+    restart(menuPawn) polls[1]()
     api.setLegacyDredger(false)
 end
 -- A crash leaves a copy; never overwrite a possibly newer save at startup.

@@ -2444,6 +2444,30 @@ do
         for l,s in pairs(kept) do if l.spot==s then still=still+1 end end
         check("they follow the player and never double up",lo>1 and hi-lo==9 and still>=5,string.format("%s-%s kept %d",tostring(lo),tostring(hi),still))
         check("a light moves with its lamp",pm.dressLamps[1].comp.at==pm.dressLamps[1].spot*100)
+
+        -- Shooting one out: it stays dark, its light moves on, a restart mends it.
+        local gone=pm.dressLamps[1].spot
+        local was=W.box
+        local shells=0
+        W.box=function() shells=shells+1 return {IsValid=function() return true end,K2_AttachToActor=function() end,
+            SetActorHiddenInGame=function(o,h) o.hid=h end,K2_SetActorLocationAndRotation=function() end,SetActorScale3D=function() end} end
+        for i,s in ipairs(spots) do s[5],s[6],s[7],s[8],s[9]=false,i*100,0,0,26 end
+        pm.getHullFrame=function() return W.v(0,0,0),{Pitch=0,Yaw=0,Roll=0} end
+        local function fire(x,y) return Power.shoot(pm,m5Player,W.v(x,-900,0),W.v(x,y or 60,0),"revolver") end
+        check("a shot past the glass leaves it lit",fire(gone*100+48)==nil and not pm.smashed)
+        check("a wall in front of it stops the shot",fire(gone*100,-300)==nil)
+        check("a shot through the glass puts the lamp out",fire(gone*100)==gone and pm.smashed[gone] and shells==1)
+        Power.assign(pm,{X=950,Y=0,Z=0})
+        lit()
+        local held=false
+        for _,l in ipairs(pm.dressLamps) do held=held or l.spot==gone end
+        check("its light goes to another lamp",not held and select(1,lit())~=-1)
+        for i=1,60 do fire(i*100) end
+        check("burnt-out shells are recycled",shells==Power.SMASHED and #pm.soot==shells,shells)
+        W.box=was
+        pm.loco={}
+        Power.reset(pm)
+        check("a restart mends every lamp",pm.smashed==nil and pm.soot[1].hid==true)
         FName=hadName
     end)()
 

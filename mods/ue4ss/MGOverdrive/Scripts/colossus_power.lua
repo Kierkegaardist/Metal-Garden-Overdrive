@@ -20,6 +20,7 @@ Power.WATTS=24000
 Power.LIGHTS=26
 Power.REACH=1900
 Power.FLOOD=3000     -- the work lamps under the keel
+Power.SMASHED=24     -- burnt-out lamps kept on show at once
 
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 
@@ -99,7 +100,9 @@ end
 function Power.assign(m,q)
     local near={}
     for i,s in ipairs(m.dressSpots) do
-        near[i]={i=i,d=math.sqrt((s[1]-q.X)^2+(s[2]-q.Y)^2+(1.6*(s[3]-q.Z))^2)}
+        if not (m.smashed and m.smashed[i]) then
+            near[#near+1]={i=i,d=math.sqrt((s[1]-q.X)^2+(s[2]-q.Y)^2+(1.6*(s[3]-q.Z))^2)}
+        end
     end
     table.sort(near,function(a,b) return a.d<b.d end)
     local n=#m.dressLamps
@@ -123,7 +126,59 @@ function Power.assign(m,q)
     end
 end
 
+-- Any lamp can be shot out, and stays out. The glass is part of one big mesh, so
+-- a sooty shell goes over the bulb and the light goes to the next lamp along.
+function Power.shoot(m,p,eye,point,weapon)
+    if not eye or not point or not m.dressSpots or #(m.dressLamps or {})==0 then return end
+    local hp,hr=m:getHullFrame()
+    local a,b=L.worldToLocal(eye,hp,hr),L.worldToLocal(point,hp,hr)
+    local d=add(b,a,-1)
+    local len=W.len(d)
+    if len<1 then return end
+    d=v(d.X/len,d.Y/len,d.Z/len)
+    local best,near
+    for i,s in ipairs(m.dressSpots) do
+        if s[6] and not (m.smashed and m.smashed[i]) then
+            local x,y,z=s[6]-a.X,s[7]-a.Y,s[8]-a.Z
+            local t=x*d.X+y*d.Y+z*d.Z
+            if t>0 and t<len+30 and (not near or t<near) then
+                local off=math.sqrt(math.max(0,x*x+y*y+z*z-t*t))
+                if off<(weapon=="shotgun" and 34 or 12)+s[9]*.5 then best,near=i,t end
+            end
+        end
+    end
+    if not best then return end
+    local s=m.dressSpots[best]
+    m.smashed=m.smashed or {}
+    m.smashed[best]=true
+    m.lampsAt=0
+    local at=L.localToWorld(v(s[6],s[7],s[8]),hp,hr)
+    W.vfx(p,"sparks",at,1.5)
+    W.fxAt(p,"spark",at,1,.9,"lamp_out",.05)
+    W.fxAt(p,"blast",at,1.7,.34,"lamp_pop",.05)
+    m.soot=m.soot or {}
+    local n=(m.sootAt or 0)%Power.SMASHED+1
+    m.sootAt=n
+    local size=v((s[9]+3)/100,(s[9]+3)/100,(s[9]*1.05+14)/100)
+    local shell=m.soot[n]
+    if not W.valid(shell) then
+        shell=W.box(p,at,v(100,100,100),"metalBlack",false,false,hr)
+        m.soot[n]=shell
+        m.fxActors=m.fxActors or {}
+        m.fxActors[#m.fxActors+1]=shell
+        shell:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
+    end
+    shell:SetActorHiddenInGame(false)
+    shell:K2_SetActorLocationAndRotation(at,hr,false,{},true)
+    shell:SetActorScale3D(size)
+    if m.stats then m.stats.lampsShot=(m.stats.lampsShot or 0)+1 end
+    return best
+end
+
 function Power.reset(m)
+    m.smashed=nil
+    m.sootAt=0
+    for _,a in ipairs(m.soot or {}) do if W.valid(a) then a:SetActorHiddenInGame(true) end end
     m.power=1
     m.surge=nil
     m.lampsBroken=0
@@ -252,7 +307,7 @@ function Power.tick(m,p,dt,pos)
             local d=math.sqrt((s[1]-q.X)^2+(s[2]-q.Y)^2+(1.6*(s[3]-q.Z))^2)
             l.share=clamp((m.lampEdge-d)/(.22*m.lampEdge+1),0,1)
         end
-        local want=Power.WATTS*(s[5] or 1)*k*(l.share or 1)
+        local want=m.smashed and m.smashed[l.spot] and 0 or Power.WATTS*(s[5] or 1)*k*(l.share or 1)
         if not l.sent or math.abs(l.sent-want)>60 then
             l.sent=want
             if W.valid(l.comp) then l.comp:SetIntensity(want) end

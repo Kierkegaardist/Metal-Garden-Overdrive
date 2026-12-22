@@ -800,6 +800,7 @@ function Colossus:reach(eye,dir,range)
 end
 
 function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
+    Power.shoot(self,p,eye,point,weapon)
     if self.impervious or not W.valid(actor) then return false end
     if Warden.isActor(self,actor) then
         return Warden.hit(p,self,actor,damage,weapon,point,eye,charge,component)

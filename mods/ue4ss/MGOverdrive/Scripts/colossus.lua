@@ -88,6 +88,9 @@ local BP_NAMES={
     dressAft="BP_Fx_DressAft",
     dressCrown="BP_Fx_DressCrown",
     dressKeel="BP_Fx_DressKeel",
+    dressKnee="BP_Fx_DressKnee",
+    dressBridge="BP_Fx_DressBridge",
+    dressHoist="BP_Fx_DressHoist",
 }
 local SLOT_MATERIALS={
     Concrete="MI_Cement_06",

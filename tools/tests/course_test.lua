@@ -2464,6 +2464,22 @@ do
         check("its light goes to another lamp",not held and select(1,lit())~=-1)
         for i=1,60 do fire(i*100) end
         check("burnt-out shells are recycled",shells==Power.SMASHED and #pm.soot==shells,shells)
+        -- A lamp on a knee landing goes where the landing goes, and its light with it.
+        local dk={IsValid=function() return true end,K2_GetActorLocation=function(o) return o.pos end,K2_GetActorRotation=function() return {Pitch=0,Yaw=0,Roll=0} end}
+        local lamp={0,0,0,"leg1",1.6,0,0,0,33,deck=dk,at=W.v(-330,130,-511),bulb=W.v(-330,130,-419)}
+        pm.rideSpots={lamp}
+        spots[#spots+1]=lamp
+        dk.pos=W.v(9000,-500,-3000)
+        Power.ride(pm)
+        check("a knee lamp hangs under its landing",lamp[1]==8670 and lamp[2]==-370 and lamp[3]==-3511 and lamp[8]==-3419,lamp[1]..","..lamp[2]..","..lamp[3])
+        dk.pos=W.v(9100,-500,-2800)
+        Power.ride(pm)
+        check("and walks with it",lamp[1]==8770 and lamp[3]==-3311)
+        local parent
+        for _,shell in ipairs(pm.soot) do shell.K2_AttachToActor=function(_,to) parent=to end end
+        local out=Power.shoot(pm,m5Player,W.v(8770,-2000,-3219),W.v(8770,-370,-3219),"revolver")
+        check("it can be shot out, and the soot rides the landing",out==#spots and parent==dk,tostring(out))
+        spots[#spots]=nil
         W.box=was
         pm.loco={}
         Power.reset(pm)

@@ -25,7 +25,7 @@ Power.SMASHED=24     -- burnt-out lamps kept on show at once
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 
 function Power.group(m,key,pos)
-    if key=="foot" or key=="lower" or key=="upper" or key=="kneeDeck" then
+    if key=="foot" or key=="lower" or key=="upper" or key=="kneeDeck" or key=="dressKnee" then
         local best,near=1,1e12
         for i,leg in ipairs(m.loco.legs) do
             local w=m:toWorld(leg.anklePos)
@@ -85,13 +85,58 @@ function Power.build(m,p,classes)
     end
     if not hung then return end
     -- There are far more lamps than lights. The lights go where you are.
-    m.dressSpots=require("colossus_dress")
+    local list=require("colossus_dress")
+    m.dressSpots={table.unpack(list)}
+    m.rideSpots={}
+    -- The knee landings walk, the catwalks swing and the hoists climb, so the
+    -- lamps on those are found again every frame.
+    local decks={}
+    for i,parts in ipairs(m.legActors or {}) do decks[#decks+1]={parts.deck,"dressKnee",list.knee,"leg"..i} end
+    for _,route in pairs(m.zone and m.zone.routes or {}) do
+        decks[#decks+1]={route.bridge,"dressBridge",list.bridge,"mid"}
+        decks[#decks+1]={route.hoist,"dressHoist",list.hoist,route.hoist and (route.hoist.side>0 and "fore" or "aft")}
+    end
+    for _,d in ipairs(decks) do
+        local deck=d[1] and d[1].actor
+        local class,spots,circuit=d[2],d[3],d[4]
+        if classes[class] and spots and W.valid(deck) then
+            local at,rot=deck:K2_GetActorLocation(),deck:K2_GetActorRotation()
+            local a=m.spawnTransient(class,at,rot,nil,"iron",false)
+            if W.valid(a) then
+                m.fxActors[#m.fxActors+1]=a
+                a:K2_AttachToActor(deck,FName("None"),1,1,1,false)
+                for _,s in ipairs(spots) do
+                    local spot={s[1],s[2],s[3],circuit,s[5],s[6],s[7],s[8],s[9],deck=deck,at=v(s[1],s[2],s[3]),bulb=v(s[6],s[7],s[8])}
+                    m.dressSpots[#m.dressSpots+1]=spot
+                    m.rideSpots[#m.rideSpots+1]=spot
+                end
+            end
+        end
+    end
+    Power.ride(m)
     for i=1,math.min(Power.LIGHTS,#m.dressSpots) do
         local a=W.lamp(p,L.localToWorld(v(0,0,0),hp,hr),Power.LAMP,Power.REACH,0)
         if W.valid(a) then
             ride(a)
             m.dressLamps[#m.dressLamps+1]={comp=a.PointLightComponent}
         end
+    end
+end
+
+-- Where the lamps on the moving decks are now, in hull space.
+function Power.ride(m)
+    if #(m.rideSpots or {})==0 then return end
+    local hp,hr=m:getHullFrame()
+    local deck,at,rot
+    for _,s in ipairs(m.rideSpots) do
+        if s.deck~=deck then
+            if not W.valid(s.deck) then return end
+            deck=s.deck
+            at,rot=deck:K2_GetActorLocation(),deck:K2_GetActorRotation()
+        end
+        local a=L.worldToLocal(L.localToWorld(s.at,at,rot),hp,hr)
+        local b=L.worldToLocal(L.localToWorld(s.bulb,at,rot),hp,hr)
+        s[1],s[2],s[3],s[6],s[7],s[8]=a.X,a.Y,a.Z,b.X,b.Y,b.Z
     end
 end
 
@@ -167,6 +212,10 @@ function Power.shoot(m,p,eye,point,weapon)
         m.fxActors=m.fxActors or {}
         m.fxActors[#m.fxActors+1]=shell
         shell:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
+    end
+    if s.deck or m.sootRode then
+        m.sootRode=true
+        shell:K2_AttachToActor(s.deck or m.hullRoot,FName("None"),1,1,1,false)
     end
     shell:SetActorHiddenInGame(false)
     shell:K2_SetActorLocationAndRotation(at,hr,false,{},true)
@@ -294,10 +343,12 @@ function Power.tick(m,p,dt,pos)
     end
     m.power=sum/#Power.ORDER
     local q=pos and m.dressSpots and #m.dressLamps>0 and L.worldToLocal(pos,m:getHullFrame()) or nil
+    if q then Power.ride(m) end
     if q and now>=(m.lampsAt or 0) then m.lampsAt=now+.2 Power.assign(m,q) end
     for _,l in ipairs(m.dressLamps or {}) do
         local s=l.spot and m.dressSpots[l.spot]
         if s then
+        if s.deck and q and W.valid(l.comp) then l.comp:K2_SetRelativeLocation(v(s[1],s[2],s[3]),false,{},true) end
         local c=m.circuits and m.circuits[l.circuit]
         local k=c and c.level or m.power
         -- A tired filament breathes. A dead circuit leaves one emergency lamp in three.

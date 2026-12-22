@@ -253,7 +253,7 @@ function Z.build(m,p,keep,fixed,linked)
             b.gear=keep(W.box(p,pos,v(620,660,620),"cementDark",false,false,hr))
         end
         -- Recessed warm furnace backlight inside turbine cavern silhouetting the spinning iron spokes!
-        local lamp=keep(W.lamp(p,L.localToWorld(at(-1860,3680,-1630),hp,hr),{R=1.0,G=0.38,B=0.06,A=1},4200,24500))
+        local lamp=keep(W.lamp(p,L.localToWorld(at(-1860,3680,-1630),hp,hr),{R=1.0,G=0.48,B=0.16,A=1},4200,24500))
         lamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
         -- M8 Interior Boiler-Core Shortcut: coil-breachable hull grate + internal steam-duct landing
         -- flanking behind the Zone 3 dorsal quay & sniper tower (0 extra moving roots).
@@ -274,7 +274,7 @@ function Z.build(m,p,keep,fixed,linked)
         fixed(at(-2780,4170,-2140),v(310,134,1440),"pipe")
         b.grateInfo=gInfo
         -- Warm amber furnace bleed light right behind the exterior grate so players spot the breachable entrance!
-        local gLamp=keep(W.lamp(p,L.localToWorld(at(-2780,5300,-2420),hp,hr),{R=1.0,G=0.44,B=0.06,A=1},2400,22000))
+        local gLamp=keep(W.lamp(p,L.localToWorld(at(-2780,5300,-2420),hp,hr),{R=1.0,G=0.54,B=0.20,A=1},2400,22000))
         if W.valid(gLamp) and gLamp.K2_AttachToActor then
             gLamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
         end
@@ -285,7 +285,7 @@ function Z.build(m,p,keep,fixed,linked)
         -- so breaching the grate puts the player inside a lit, navigable vertical engine room (0 movers).
         fixed(at(-2190,4250,-1820),v(480,440,64),"grate","boiler_catwalk_lo"..tag)
         fixed(at(-3390,4320,-820),v(480,440,64),"grate","boiler_catwalk_hi"..tag)
-        local intLamp=keep(W.lamp(p,L.localToWorld(at(-2780,4480,-1650),hp,hr),{R=1.0,G=0.34,B=0.05,A=1},2600,16500))
+        local intLamp=keep(W.lamp(p,L.localToWorld(at(-2780,4480,-1650),hp,hr),{R=1.0,G=0.47,B=0.16,A=1},2600,16500))
         intLamp:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
         b.intLamp=intLamp
         -- Interior pressurized boiler valve: revealed inside the breached chamber (0 extra movers).
@@ -380,7 +380,7 @@ function Z.tick(m,p,pos,dt,runState)
                     -- Flash interior lamp bright warning red-orange during the 1.1 s steam jet windup!
                     if W.valid(ilc) then
                         local strobe=0.7+0.6*math.sin(m.time*26)
-                        pcall(ilc.SetLightColor,ilc,{R=1.0,G=0.22,B=0.04,A=1},false)
+                        pcall(ilc.SetLightColor,ilc,{R=1.0,G=0.34,B=0.09,A=1},false)
                         pcall(ilc.SetIntensity,ilc,34000*strobe)
                     end
                     if m.time>=(b.jetFxAt or 0) then
@@ -413,12 +413,12 @@ function Z.tick(m,p,pos,dt,runState)
                         if runState then runState.dip=math.max(runState.dip or 0,1.6) end
                     end
                 elseif W.valid(ilc) then
-                    pcall(ilc.SetLightColor,ilc,{R=1.0,G=0.34,B=0.05,A=1},false)
+                    pcall(ilc.SetLightColor,ilc,{R=1.0,G=0.47,B=0.16,A=1},false)
                     pcall(ilc.SetIntensity,ilc,16500)
                 end
             elseif W.valid(ilc) then
                 -- Supercharged bright white-amber lamp during the 4.5 s updraft surge after valve blow!
-                pcall(ilc.SetLightColor,ilc,surging and {R=1.0,G=0.82,B=0.42,A=1} or {R=1.0,G=0.42,B=0.10,A=1},false)
+                pcall(ilc.SetLightColor,ilc,surging and {R=1.0,G=0.82,B=0.42,A=1} or {R=1.0,G=0.52,B=0.19,A=1},false)
                 pcall(ilc.SetIntensity,ilc,surging and 58000 or 20000)
             end
             if m.time>=(b.shortSteamAt or 0) then

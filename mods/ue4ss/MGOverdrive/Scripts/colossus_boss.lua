@@ -388,8 +388,9 @@ local function openPit(m,b,p,pos)
     local c=W.valid(b.bellLight) and b.bellLight.PointLightComponent
     if best and W.valid(c) then
         if c.SetAttenuationRadius then c:SetAttenuationRadius(Boss.PIT_REACH) end
+        if c.SetVolumetricScatteringIntensity then c:SetVolumetricScatteringIntensity(0.25) end
         if b.bellLight.K2_SetActorLocation then
-            b.bellLight:K2_SetActorLocation(m:getDeckPoint(add(best.off,v(-best.out*45,0,26))),false,{},true)
+            b.bellLight:K2_SetActorLocation(m:getDeckPoint(add(best.off,v(-best.out*66,0,7))),false,{},true)
         end
     end
 end

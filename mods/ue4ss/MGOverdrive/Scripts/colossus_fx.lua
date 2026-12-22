@@ -6,7 +6,7 @@ local W=require("world")
 local L=require("colossus_loco")
 
 local Fx={}
-Fx.BUDGET=156
+Fx.BUDGET=164
 Fx.NAMES={"Plume","Fall","Ember","Gull","Rain","Beam","Ripple"}
 
 local Handle={}

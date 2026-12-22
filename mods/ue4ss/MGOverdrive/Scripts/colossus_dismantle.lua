@@ -544,7 +544,7 @@ function D.tick(m,p,dt)
             if m.time>=(sys.vfxAt or 0) then
                 sys.vfxAt=m.time+1.35
                 local wp=m:getDeckPoint(sys.off)
-                W.vfx(p,"smoke",add(wp,v(0,0,80)),2.0)
+                if not m.life or #m.life.wounds==0 then W.vfx(p,"smoke",add(wp,v(0,0,80)),2.0) end
                 W.vfx(p,"sparks",add(wp,v(0,0,40)),1.2)
             end
         elseif m.stage=="hunt" and m.time>=(sys.flareAt or 0) then

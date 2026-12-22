@@ -1,0 +1,175 @@
+-- The Scrape: the ship's own electricity. Every lit window belongs to one of
+-- eight circuits, so the lamps tell you how much of the machine is still alive.
+--   wake    the ship is found asleep on its knees. The boilers catch, the lights
+--           climb from the pads to the Crown, the Lantern strikes, the horn goes
+--           and it stands up
+--   break   losing a system surges and drops every lamp. That circuit stays dead
+--   fall    the last ones go out from the Crown down as the hull rolls over
+local W=require("world")
+local L=require("colossus_loco")
+local v,add=W.v,W.add
+
+local Power={}
+Power.ORDER={"leg1","leg4","leg3","leg2","mid","aft","fore","crown"}
+Power.WAKE=11
+Power.STAND=5.0      -- when it starts to rise
+-- What goes dark with each system.
+Power.CIRCUIT={tracking={"fore"},cooling={"mid"},hoist={"aft"},drive={"leg1","leg2","leg3","leg4"}}
+Power.GLOW=15
+
+local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
+
+function Power.group(m,key,pos)
+    if key=="foot" or key=="lower" or key=="upper" or key=="kneeDeck" then
+        local best,near=1,1e12
+        for i,leg in ipairs(m.loco.legs) do
+            local w=m:toWorld(leg.anklePos)
+            local d=(w.X-pos.X)^2+(w.Y-pos.Y)^2
+            if d<near then best,near=i,d end
+        end
+        return "leg"..best
+    end
+    local q=L.worldToLocal(pos,m:getHullFrame())
+    if key=="crown" or q.Z>2500 then return "crown" end
+    return q.X>2600 and "fore" or q.X<-2600 and "aft" or "mid"
+end
+
+local function paint(c,k)
+    if c.sent and math.abs(c.sent-k)<.012*math.max(1,c.sent) then return end
+    c.sent=k
+    if W.valid(c.mid) and c.mid.SetVectorParameterValue then
+        local g=Power.GLOW*k
+        c.mid:SetVectorParameterValue(FName("Color Tint"),{R=g,G=.52*g,B=.19*g,A=1})
+    end
+end
+
+-- Hands a mesh slot to its circuit. One dynamic material per circuit.
+function Power.bind(m,actor,comp,slot,key,base)
+    if not comp.CreateDynamicMaterialInstance or not W.valid(base) then return false end
+    m.circuits=m.circuits or {}
+    local name=Power.group(m,key,actor:K2_GetActorLocation())
+    local c=m.circuits[name]
+    if c and W.valid(c.mid) then comp:SetMaterial(slot,c.mid) return true end
+    local mid=comp:CreateDynamicMaterialInstance(slot,base,FName("None"))
+    if not W.valid(mid) then return false end
+    c={mid=mid,level=1}
+    m.circuits[name]=c
+    paint(c,1)
+    return true
+end
+
+function Power.reset(m)
+    m.power=1
+    m.surge=nil
+    m.lampsBroken=0
+    m.wake=nil
+    if m.fresh and m.fxClass and next(m.fxClass) and not Power.skipWake then
+        m.wake=0
+        m.power=0
+        local k=m.loco
+        k.kneel,k.kneelTarget=1,1
+        m.lastKneelTarget=1
+        for _,c in pairs(m.circuits or {}) do c.level=0 paint(c,0) end
+    else
+        for _,c in pairs(m.circuits or {}) do c.level=1 paint(c,1) end
+    end
+    m.fresh=nil
+end
+
+function Power.asleep(m) return m.wake~=nil and m.wake<Power.STAND+4 end
+
+-- 0..1: how far a lamp group has come up at this point of the waking.
+function Power.waking(t,index)
+    local at=2.0+(index-1)*.30
+    local u=clamp((t-at)/.5,0,1)
+    if u<=0 or u>=1 then return u end
+    -- Contactors bounce before they hold.
+    return u<.25 and .8 or u<.45 and .05 or u<.6 and .9 or u<.72 and .25 or 1
+end
+
+local function wake(m,p,dt)
+    m.wake=m.wake+dt
+    local t=m.wake
+    local hull=m:toWorld(m.loco.hullPos)
+    local b=m.boss
+    if b then b.recoverUntil=math.max(b.recoverUntil or 0,(m.time or 0)+.5) b.bellAge=0 b.eyeAge=0 end
+    local function cue(mark) return t>=mark and t-dt<mark end
+    if cue(1.2) then
+        W.fxAt(p,"machineFar",hull,.55,1,"wake_turn")
+        W.fxAt(p,"stoneShake",hull,.6,.8,"wake_shake")
+        m.loco.staggerT=0
+    end
+    for i=1,#Power.ORDER do
+        if cue(2.0+(i-1)*.30) then W.fxAt(p,"heavyDoor",hull,.9+.07*i,.75,"wake_breaker",0) end
+    end
+    if cue(4.6) then W.fxAt(p,"mechTrack",m:getDeckPoint(v(-920,-20,14860)),.6,.9,"wake_lantern") end
+    if cue(Power.STAND) then
+        W.fxAt(p,"foghorn",hull,.62,1,"wake_horn")
+        W.fxAt(p,"horn",hull,.5,.8,"wake_horn2")
+        require("colossus_life").scare(m,1.3)
+        m:setKneel(false)
+        -- Thirty years of rust and nesting come off the belly.
+        for _,o in ipairs({v(4200,-1800,-2700),v(4200,1800,-2700),v(0,-2300,-2800),v(0,2300,-2800),v(-4200,-1800,-2700),v(-4200,1800,-2700)}) do
+            W.vfx(p,"fallingDirt",m:getDeckPoint(o),7)
+            W.vfx(p,"excavate",m:getDeckPoint(o),3)
+        end
+    end
+    if t>Power.STAND and t<Power.STAND+4.5 and math.floor(t/.9)~=math.floor((t-dt)/.9) then
+        local n=math.floor(t/.9)
+        W.vfx(p,"steam",m:getDeckPoint(v(({4800,-4800})[n%2+1],({-3900,3900})[math.floor(n/2)%2+1],-2300)),5)
+        W.fxAt(p,"hiss",hull,.5,.9,"wake_steam")
+    end
+    if t>=Power.WAKE then m.wake=nil end
+end
+
+function Power.tick(m,p,dt)
+    if dt<=0 then return end
+    local dm=m.dismantle
+    local broken=dm and dm.broken or 0
+    if m.wake then wake(m,p,dt) end
+    if broken>(m.lampsBroken or 0) then
+        m.surge=0
+        if m.lantern then m.lantern.jolt=1.6 end
+        require("colossus_life").scare(m,1.2)
+        local hull=m:toWorld(m.loco.hullPos)
+        W.fxAt(p,"foghorn2",hull,.78,1,"power_cry")
+        W.fxAt(p,"metalScreech",hull,.7,.8,"power_screech")
+        for _,o in ipairs({v(5400,-3300,-600),v(1800,3300,-600),v(-1800,-3300,-600),v(-5400,3300,-600)}) do W.vfx(p,"steam",m:getDeckPoint(o),4.6) end
+    end
+    m.lampsBroken=broken
+    if m.surge then m.surge=m.surge+dt if m.surge>2.4 then m.surge=nil end end
+    local dead={}
+    for id,names in pairs(Power.CIRCUIT) do
+        local sys=dm and dm.byId and dm.byId[id]
+        if sys and sys.destroyed then for _,n in ipairs(names) do dead[n]=true end end
+    end
+    local fall=m.collapse and m.collapse.active and (m.loco.collapseProgress or 0) or m.stage=="escaped" and 1 or 0
+    local now=m.time or 0
+    local sum=0
+    for i,name in ipairs(Power.ORDER) do
+        local c=m.circuits and m.circuits[name]
+        local want=1
+        if m.wake then want=Power.waking(m.wake,i)
+        elseif fall>0 then
+            local out=.12+.10*(#Power.ORDER-i)
+            want=fall>out and 0 or (math.sin(now*37+i*5)*math.sin(now*23+i)>-.25 and 1 or .12)
+        elseif dead[name] then
+            -- A cut circuit still arcs now and then.
+            local s=(now*.37+i*.31)%1
+            want=s<.035 and .5 or .015
+        end
+        if m.surge then
+            local s=m.surge
+            local k=s<.14 and 2.6 or s<.62 and .02 or (math.sin(s*41+i*2)>.9-1.1*(s-.62) and 1 or .12)
+            want=want*k
+        end
+        sum=sum+want
+        if c then
+            c.level=want
+            paint(c,want)
+        end
+    end
+    m.power=sum/#Power.ORDER
+end
+
+return Power

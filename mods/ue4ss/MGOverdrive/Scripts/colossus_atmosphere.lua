@@ -8,43 +8,53 @@ local v,add=W.v,W.add
 
 local Atm={}
 
+-- The light tells the fight. A gold break low on the horizon while the ship is
+-- whole, dusk when it first bleeds, a green squall as it limps, near-black when
+-- the Crown is open so its own lamps and fires carry the picture, embers as it
+-- falls and a clean gold morning over the wreck.
+--   d,h     fog density and falloff      col   fog body
+--   dc,de   glow around the sun, focus   sun,sc / sky,kc  intensity and tint
 Atm.PHASES={
     hunt={
-        dirScale=0.92,skyScale=0.90,fogMult=1.08,
-        fogColor=nil, -- keep Breakwater baseline tint
-        furnaceScale=1.00,stormVol=0.08,musicPart=1,lightningInterval=28.0,
+        d=0.029,h=0.175,col={0.060,0.084,0.108},dc={0.50,0.32,0.15},de=4,
+        sun=4.2,sc={1,0.80,0.58},sky=0.82,kc={0.66,0.85,1},
+        furnaceScale=1.00,stormVol=0.08,musicPart=1,lightningInterval=0,
+    },
+    dusk={
+        d=0.033,h=0.165,col={0.050,0.056,0.076},dc={0.56,0.21,0.06},de=5,
+        sun=3.2,sc={1,0.58,0.34},sky=0.64,kc={0.70,0.78,1},
+        furnaceScale=1.15,stormVol=0.16,musicPart=1,lightningInterval=26.0,
     },
     squall={
-        dirScale=0.52,skyScale=0.58,fogMult=1.55,
-        fogColor={R=0.14,G=0.19,B=0.25,A=1},
-        furnaceScale=1.35,stormVol=0.34,musicPart=1,lightningInterval=13.0,
+        d=0.044,h=0.140,col={0.046,0.068,0.076},dc={0.05,0.09,0.10},de=3,
+        sun=1.5,sc={0.72,0.92,1},sky=0.72,kc={0.60,0.86,1},
+        furnaceScale=1.35,stormVol=0.34,musicPart=1,lightningInterval=12.0,
     },
     tempest={
-        dirScale=0.30,skyScale=0.38,fogMult=1.95,
-        fogColor={R=0.10,G=0.13,B=0.19,A=1},
-        furnaceScale=1.65,stormVol=0.46,musicPart=2,lightningInterval=7.5,
+        d=0.040,h=0.130,col={0.020,0.030,0.046},dc={0.03,0.05,0.08},de=3,
+        sun=0.75,sc={0.62,0.80,1},sky=0.42,kc={0.55,0.76,1},
+        furnaceScale=1.65,stormVol=0.46,musicPart=2,lightningInterval=6.5,
     },
     collapse={
-        dirScale=0.26,skyScale=0.34,fogMult=2.10,
-        fogColor={R=0.22,G=0.10,B=0.08,A=1},
+        d=0.042,h=0.130,col={0.060,0.030,0.022},dc={0.46,0.13,0.03},de=3,
+        sun=1.6,sc={1,0.48,0.24},sky=0.40,kc={1,0.74,0.60},
         furnaceScale=1.80,stormVol=0.42,musicPart=2,lightningInterval=5.5,
     },
     wreckage={
-        dirScale=0.74,skyScale=0.78,fogMult=1.18,
-        fogColor={R=0.26,G=0.31,B=0.38,A=1},
+        d=0.021,h=0.180,col={0.095,0.118,0.140},dc={0.72,0.50,0.29},de=3,
+        sun=5.0,sc={1,0.88,0.70},sky=1.08,kc={0.80,0.92,1},
         furnaceScale=0.35,stormVol=0.10,musicPart=0,lightningInterval=0,
     },
 }
+-- A strike lights the whole bay, not only the cloud it came from.
+local FLASH={0.17,0.21,0.27}
 
 local function lerp(a,b,t) return a+(b-a)*t end
-local function lerpCol(a,b,t)
-    return {
-        R=lerp(a.R or 0.5,b.R or 0.5,t),
-        G=lerp(a.G or 0.5,b.G or 0.5,t),
-        B=lerp(a.B or 0.5,b.B or 0.5,t),
-        A=1,
-    }
-end
+local function rgb(c) return {R=c[1],G=c[2],B=c[3],A=1} end
+local function blend(a,b,t) for i=1,3 do a[i]=lerp(a[i],b[i],t) end end
+local function read(c,d) return c and {c.R or d[1],c.G or d[2],c.B or d[3]} or {d[1],d[2],d[3]} end
+-- Light colours come back as bytes.
+local function readByte(c) local x=read(c,{255,255,255}) return {x[1]/255,x[2]/255,x[3]/255} end
 local function stopComp(comp)
     if W.valid(comp) then
         if comp.FadeOut then pcall(comp.FadeOut,comp,0.35,0,0) end
@@ -67,6 +77,7 @@ function Atm.targetPhase(m)
         return broken>=2 and "tempest" or "squall"
     end
     if broken>=2 then return "squall" end
+    if broken==1 then return "dusk" end
     return "hunt"
 end
 
@@ -74,37 +85,36 @@ local function captureWorld(a)
     if a.captured or not FindFirstOf then return end
     a.captured=true
     pcall(function()
-        local dl=FindFirstOf("DirectionalLight")
-        if W.valid(dl) and W.valid(dl.LightComponent) then
-            local c=dl.LightComponent
-            a.dirLight=c
-            a.origDirInt=c.Intensity or 3.0
+        local c=FindFirstOf("DirectionalLight").LightComponent
+        if W.valid(c) then
+            a.sun=c
+            a.sunWas={int=c.Intensity or 1.5,col=readByte(c.LightColor)}
         end
     end)
     pcall(function()
-        local sl=FindFirstOf("SkyLight")
-        if W.valid(sl) and W.valid(sl.LightComponent) then
-            local c=sl.LightComponent
+        local c=FindFirstOf("SkyLight").LightComponent
+        if W.valid(c) then
             a.skyLight=c
-            a.origSkyInt=c.Intensity or 1.0
+            a.skyWas={int=c.Intensity or 1.4,col=readByte(c.LightColor)}
         end
     end)
+    -- The map stacks two height fogs. One sits two kilometres under the bay.
     pcall(function()
-        local fog=FindFirstOf("ExponentialHeightFog")
-        if W.valid(fog) and W.valid(fog.Component) then
-            local c=fog.Component
-            a.fog=c
-            a.origFogDensity=c.FogDensity or 0.02
-            local fc=c.FogInscatteringColor
-            if fc then
-                a.origFogCol={R=fc.R or 0.35,G=fc.G or 0.42,B=fc.B or 0.50,A=1}
-            else
-                a.origFogCol={R=0.35,G=0.42,B=0.50,A=1}
-            end
+        local best
+        for _,c in ipairs(FindAllOf and FindAllOf("ExponentialHeightFogComponent") or {}) do
+            local z=W.valid(c) and c:K2_GetComponentLocation().Z
+            if z and (not best or z>best) then best=z a.fog=c end
+        end
+        local c=a.fog
+        if W.valid(c) then
+            a.fogWas={d=c.FogDensity or 0.038,h=c.FogHeightFalloff or 0.175,
+                col=read(c.FogInscatteringLuminance,{0.157,0.163,0.175}),
+                dc=read(c.DirectionalInscatteringLuminance,{0,0,0}),
+                de=c.DirectionalInscatteringExponent or 4,ds=c.DirectionalInscatteringStartDistance or 10000}
+            c:SetDirectionalInscatteringStartDistance(3000)
         end
     end)
-    -- The Eye and the searchlights are lamps, so let the bay air carry their
-    -- light. The map stacks two height fogs and only one reaches the bay.
+    -- The Eye and the searchlights are lamps, so let the bay air carry their light.
     pcall(function()
         a.haze={}
         for _,c in ipairs(FindAllOf and FindAllOf("ExponentialHeightFogComponent") or {}) do
@@ -136,15 +146,24 @@ end
 
 local function restoreWorld(a)
     if not a then return end
-    if W.valid(a.dirLight) and a.origDirInt then
-        pcall(a.dirLight.SetIntensity,a.dirLight,a.origDirInt)
+    if W.valid(a.sun) and a.sunWas then
+        pcall(a.sun.SetIntensity,a.sun,a.sunWas.int)
+        pcall(a.sun.SetLightColor,a.sun,rgb(a.sunWas.col),true)
     end
-    if W.valid(a.skyLight) and a.origSkyInt then
-        pcall(a.skyLight.SetIntensity,a.skyLight,a.origSkyInt)
+    if W.valid(a.skyLight) and a.skyWas then
+        pcall(a.skyLight.SetIntensity,a.skyLight,a.skyWas.int)
+        pcall(a.skyLight.SetLightColor,a.skyLight,rgb(a.skyWas.col))
     end
-    if W.valid(a.fog) then
-        if a.origFogDensity then pcall(a.fog.SetFogDensity,a.fog,a.origFogDensity) end
-        if a.origFogCol then pcall(a.fog.SetFogInscatteringColor,a.fog,a.origFogCol) end
+    local f,o=a.fog,a.fogWas
+    if W.valid(f) and o then
+        pcall(function()
+            f:SetFogDensity(o.d)
+            f:SetFogHeightFalloff(o.h)
+            f:SetFogInscatteringColor(rgb(o.col))
+            f:SetDirectionalInscatteringColor(rgb(o.dc))
+            f:SetDirectionalInscatteringExponent(o.de)
+            f:SetDirectionalInscatteringStartDistance(o.ds)
+        end)
     end
     if W.valid(a.distantStorm) and a.distantStorm["Disable Actor"] then
         pcall(a.distantStorm["Disable Actor"],a.distantStorm)
@@ -156,10 +175,7 @@ function Atm.build(m)
     local a={
         phase="hunt",
         captured=false,
-        dirScale=1.0,
-        skyScale=1.0,
-        fogMult=1.0,
-        fogCol={R=0.35,G=0.42,B=0.50,A=1},
+        look=nil,
         flash=0,
         nextLightning=18.0,
         pendingThunderAt=nil,
@@ -217,6 +233,7 @@ function Atm.reset(m)
     a.stormComp=nil
     a.musicPart=0
     a.phase="hunt"
+    a.look=nil
     a.flash=0
     a.pendingThunderAt=nil
     a.pendingThunderPos=nil
@@ -258,30 +275,43 @@ function Atm.tick(p,m,pos,dt)
         end
     end
 
-    -- Smooth atmospheric transitions (lighting, fog, lightning flash decay).
-    local k=1-math.exp(-dt*1.35)
-    a.dirScale=lerp(a.dirScale,spec.dirScale,k)
-    a.skyScale=lerp(a.skyScale,spec.skyScale,k)
-    a.fogMult=lerp(a.fogMult,spec.fogMult,k)
-    local targetCol=spec.fogColor or a.origFogCol or {R=0.35,G=0.42,B=0.50,A=1}
-    a.fogCol=lerpCol(a.fogCol,targetCol,k)
-    if a.flash>0 then
-        a.flash=math.max(0,a.flash-dt*4.8)
+    -- Weather rolls in over several seconds. A run opens on its own weather.
+    local k=1-math.exp(-dt*0.42)
+    local L=a.look
+    if not L then
+        L={col={},dc={},sc={},kc={}}
+        for _,n in ipairs({"col","dc","sc","kc"}) do for i=1,3 do L[n][i]=spec[n][i] end end
+        for _,n in ipairs({"d","h","de","sun","sky"}) do L[n]=spec[n] end
+        a.look=L
     end
-
-    -- Apply to Breakwater's DirectionalLight, SkyLight, and ExponentialHeightFog.
-    local flashBoost=a.flash*a.flash
-    if W.valid(a.dirLight) and a.origDirInt then
-        pcall(a.dirLight.SetIntensity,a.dirLight,a.origDirInt*(a.dirScale+flashBoost*1.45))
+    for _,n in ipairs({"col","dc","sc","kc"}) do blend(L[n],spec[n],k) end
+    for _,n in ipairs({"d","h","de","sun","sky"}) do L[n]=lerp(L[n],spec[n],k) end
+    if a.flash>0 then a.flash=math.max(0,a.flash-dt*3.4) end
+    -- Two quick strokes and a tail, the way a real strike stutters.
+    local f=a.flash
+    local flash=f*f*(0.55+0.45*math.cos((1-f)*24))
+    a.flashNow=flash
+    local dim=a.dim or 1
+    if W.valid(a.sun) then
+        pcall(function()
+            a.sun:SetIntensity(L.sun*dim+flash*2.4)
+            a.sun:SetLightColor(rgb(flash>0.2 and {0.8,0.9,1} or L.sc),true)
+        end)
     end
-    if W.valid(a.skyLight) and a.origSkyInt then
-        pcall(a.skyLight.SetIntensity,a.skyLight,a.origSkyInt*(a.skyScale+flashBoost*1.85))
+    if W.valid(a.skyLight) then
+        pcall(function()
+            a.skyLight:SetIntensity(L.sky*dim+flash*2.0)
+            a.skyLight:SetLightColor(rgb(L.kc))
+        end)
     end
     if W.valid(a.fog) then
-        if a.origFogDensity then
-            pcall(a.fog.SetFogDensity,a.fog,a.origFogDensity*a.fogMult)
-        end
-        pcall(a.fog.SetFogInscatteringColor,a.fog,a.fogCol)
+        pcall(function()
+            a.fog:SetFogDensity(L.d)
+            a.fog:SetFogHeightFalloff(L.h)
+            a.fog:SetFogInscatteringColor(rgb({L.col[1]+FLASH[1]*flash,L.col[2]+FLASH[2]*flash,L.col[3]+FLASH[3]*flash}))
+            a.fog:SetDirectionalInscatteringColor(rgb(L.dc))
+            a.fog:SetDirectionalInscatteringExponent(L.de)
+        end)
     end
 
     -- Toggle stock BP_DistantStorm_C during heavy storm phases.

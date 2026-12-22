@@ -492,7 +492,8 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
                 local d=len(add(pos,hub,-1))
                 sl.los=d<24000 and not W.hit(p,hub,pos)
             end
-            if yield then sl.los=false end
+            -- The deck lights take their bearings from the Lantern.
+            if yield or m.lantern and m.lantern.phase=="dark" then sl.los=false end
             -- A shell in the air pins the light to where it will land.
             local held
             for _,f in ipairs(hz.flaks) do if f.light==sl then held=f end end
@@ -521,7 +522,7 @@ local function tickSearchlightsAndFlak(m,p,pos,dt,runState)
                 -- brighter as the shell comes down.
                 local lux=held and 5+11*(held.age/held.fuse)^2
                     or sl.spotted and 5 or (overclock and 3.5 or 2.5)
-                if c.SetIntensity then c:SetIntensity(lux*(reach/100)^2) end
+                if c.SetIntensity then c:SetIntensity((m.wake and m.wake<3.5 and 0 or lux)*(reach/100)^2) end
                 if c.SetOuterConeAngle then
                     local cone=math.deg(math.atan(H.SPOT_RADIUS/math.max(reach,H.SPOT_RADIUS)))
                     c:SetOuterConeAngle(cone)
@@ -654,7 +655,8 @@ local function tickAtmosphere(m,p,dt)
     local hz=m.hazards
     -- Dramatic rising dark smoke plumes from the triple soaring Crown Cathedral smokestacks.
     -- Seed stacked puffs on first tick so full billowing columns are immediately visible from beach spawn!
-    if m.time>=(hz.smokeAt or 0) then
+    local columns=m.life and #m.life.stacks>0
+    if not columns and m.time>=(hz.smokeAt or 0) then
         local firstBurst=not hz.smokeSeeded
         hz.smokeSeeded=true
         hz.smokeAt=m.time+0.68
@@ -699,7 +701,7 @@ local function tickAtmosphere(m,p,dt)
         for _,fl in ipairs(m.furnaceLights) do
             if W.valid(fl.actor) and fl.actor.PointLightComponent then
                 local c=fl.actor.PointLightComponent
-                if c.SetIntensity then c:SetIntensity(fl.baseInt*pulse*atmScale) end
+                if c.SetIntensity then c:SetIntensity(fl.baseInt*pulse*atmScale*(m.power or 1)) end
                 if fl.warm and c.SetLightColor then
                     c:SetLightColor(purging and PURGE_HOT or PURGE_WARM,false)
                 end
@@ -711,6 +713,7 @@ end
 function H.cancelAttacks(m)
     local hz=m.hazards
     if not hz then return end
+    if m.lantern then require("colossus_lantern").cancel(m) end
     for _,cr in ipairs(hz.cranes) do Crane.cancel(cr) end
     for _,pg in ipairs(hz.purges) do Vents.cancel(pg) end
     for i=#hz.flaks,1,-1 do

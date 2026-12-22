@@ -12,6 +12,10 @@ local Collapse=require("colossus_collapse")
 local Atmosphere=require("colossus_atmosphere")
 local Warden=require("colossus_warden")
 local Boss=require("colossus_boss")
+local Fx=require("colossus_fx")
+local Life=require("colossus_life")
+local Lantern=require("colossus_lantern")
+local Power=require("colossus_power")
 local Loco=require("colossus_loco")
 local v,add=W.v,W.add
 
@@ -111,6 +115,7 @@ local C={
 }
 
 local loadedClasses={}
+local fxClasses={}
 local loadedMaterials={}
 local bayMaps,bayMats={},{}
 
@@ -140,6 +145,12 @@ function C.preload(s)
         local cls=lookupAsset(path,true)
         loadedClasses[key]=cls
         if cls then W.pin(cls) ready=ready+1 else missing=missing+1 print("[Colossus] missing ",path,"\n") end
+    end
+    for _,kind in ipairs(Fx.NAMES) do
+        local name="BP_Fx_"..kind
+        local cls=lookupAsset(FOLDER..name.."."..name.."_C",true)
+        fxClasses[kind]=cls
+        if cls then W.pin(cls) end
     end
     for slot,mi in pairs(SLOT_MATERIALS) do
         local path="/Game/CustomContent/Assets/MaterialInstances/"..mi.."."..mi
@@ -282,7 +293,7 @@ local function applySlotMaterials(actor,key,m)
                         paint=mid
                     end
                 end
-                c:SetMaterial(i,paint)
+                if not (name=="FurnaceEmber" and Power.bind(m,actor,c,i,key,paint)) then c:SetMaterial(i,paint) end
                 bound=bound+1
             end
         end
@@ -806,6 +817,8 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
         return Boilers.hitGrate(p,self,part,damage,weapon,point,charge)
     elseif part.kind=="boiler_valve" then
         return Boilers.hitValve(p,self,part,damage,weapon,point,charge)
+    elseif part.kind=="lantern" then
+        return Lantern.hit(p,self,damage,weapon,point,charge)
     elseif part.kind=="bow_eye" then
         return Boss.hitBowEye(p,self,part,damage,weapon,point,charge)
     elseif part.kind=="sys_pin" or part.kind=="sys_cover" or part.kind=="sys_core" or part.kind=="crown_core" then
@@ -965,7 +978,7 @@ function Colossus:applyTransforms(teleport)
             self.lensHidden=gone
         end
         if not gone then
-            self.lensRot.Yaw=((self.time or 0)*24)%360
+            if not self.lantern then self.lensRot.Yaw=((self.time or 0)*24)%360 end
             self.lens.StaticMeshComponent:K2_SetRelativeRotation(self.lensRot,false,{},teleport)
         end
     end
@@ -1080,9 +1093,12 @@ function Colossus:reset(cycleConfig)
     Atmosphere.reset(self)
     Warden.reset(self)
     Boss.reset(self)
+    Life.reset(self)
+    Lantern.reset(self)
     shutterPose(self,nil,true)
     Loco.reset(self.loco,"stride")
     self:applyMutator(self.mutatorSpec or MUTATORS[1])
+    Power.reset(self)
     self.bannerText=self:openingBanner()
     self.bannerUntil=6.5
     self.targetText=nil
@@ -1112,6 +1128,9 @@ end
 function Colossus:clear()
     if W.scrapeBursts then W.scrapeBursts(self,false) end
     clearSpray(self)
+    Lantern.clear(self)
+    Life.clear(self)
+    Fx.clear(self)
     Atmosphere.clear(self)
     Warden.clear(self)
     Boss.clear(self)
@@ -1128,6 +1147,7 @@ function Colossus:clear()
     self.tracked={}
     self.hullChildren={}
     self.legActors={}
+    self.circuits=nil
     if C.activeMachine==self then C.activeMachine=nil end
 end
 
@@ -1311,6 +1331,9 @@ function Colossus:tick(p,pos,dt,ground,runState)
         end
         Collapse.tick(p,self,pos,ground,dt,runState)
     end
+    Power.tick(self,p,dt)
+    Lantern.tick(self,p,pos,dt,runState)
+    Life.tick(self,p,pos,dt)
     fallLocks(self,p,dt)
     -- Footfall VFX & attenuated deep coastal bass impacts + bay water splash.
     for _,ev in ipairs(self.loco.events) do
@@ -1327,6 +1350,7 @@ function Colossus:tick(p,pos,dt,ground,runState)
             self.stepEcho={pos=wp,leg=ev.leg,at=self.time+0.18+math.min(0.65,dist/34300),
                 force=math.min(1,ev.impact or 1)}
             if not self.impervious then Hazards.onFootfall(p,self,wp,pos,runState) end
+            Life.splash(self,wp,math.min(1,ev.impact or 1))
             W.vfx(p,"dustWide",add(wp,v(0,0,110)),4.8)
             W.vfx(p,"steam",add(wp,v(0,0,150)),3.6)
             W.vfx(p,"excavate",add(wp,v(0,0,70)),3.4)
@@ -1352,6 +1376,7 @@ function Colossus:tick(p,pos,dt,ground,runState)
             local hull=worldAt(self.loco.hullPos)
             for _,leg in ipairs(self.loco.legs) do
                 local wp=worldAt(leg.footPos)
+                if ev.kneel then Life.splash(self,wp,.6) end
                 W.vfx(p,"dustWide",add(wp,v(0,0,110)),ev.kneel and 4.2 or 2.6)
                 if ev.kneel then W.vfx(p,"steam",add(wp,v(0,0,160)),3.0) end
             end
@@ -1703,6 +1728,10 @@ function C.build(p,f)
     Atmosphere.build(self)
     Warden.build(self)
     Boss.build(self,p,fixed,linked,keep)
+    self.fxClass=fxClasses
+    self.fresh=true
+    Life.build(self,p)
+    Lantern.build(self,p,keep)
     if loadedClasses.leaf and loadedClasses.prow then
         local pivot=v(10070,0,-656)
         self.leaves={}

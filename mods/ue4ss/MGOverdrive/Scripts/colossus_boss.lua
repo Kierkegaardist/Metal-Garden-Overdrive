@@ -521,6 +521,7 @@ end
 function Boss.claim(m,kind,source)
     local b=m.boss
     if not b then return true end
+    if m.wake then return false end
     local now=m.time or 0
     local beat=b.beat or 0
     if kind~="eye" and kind~="bell" and Boss.eyeTurn(m) then return false end
@@ -573,6 +574,7 @@ local function advanceThreat(m,b)
         or k=="crane" and (s.phase=="windup" or s.phase=="sweep")
         or k=="steam" and (s.phase=="telegraph" or s.phase=="purge")
         or k=="flak" and #m.hazards.flaks>0
+        or k=="lantern" and m.lantern and (m.lantern.phase=="lock" or m.lantern.phase=="hold")
         or k=="warden" and not t.native and s.alive and m.time-t.start<3.2 then return end
     b.threat=nil
     if k=="bell" then b.wardenHold=m.time+Boss.WARDEN_HOLD end

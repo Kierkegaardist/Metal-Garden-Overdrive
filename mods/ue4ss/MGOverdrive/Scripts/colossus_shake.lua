@@ -126,7 +126,8 @@ function Shake.tick(m,p,pos,ground,dt,runState)
                 end
                 if m.stats then m.stats.shakenOff=(m.stats.shakenOff or 0)+1 end
                 m:announce("THROWN — HOOK THE SHIP BEFORE THE WATER",2)
-            elseif over then
+            elseif over and m.hooked then
+                -- A lucky jump is only safe. Holding on is what pays.
                 sh.held=true
                 local b=m.boss
                 if b then b.overdriveUntil=math.max(b.overdriveUntil or 0,now+4.5) end

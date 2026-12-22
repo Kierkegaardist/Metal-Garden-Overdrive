@@ -568,6 +568,29 @@ do
     check("dead pawn is not terrain",not state.grip)
     E.member=member
 end
+-- An anchor that leaps away was a reset. The same leap on a ship that is
+-- shaking itself is the moment the line exists for.
+do
+    local aim=V(1,0,0)
+    local at=V(1500,0,900)
+    W.hit=function() return at,zero,nil end
+    for _,roll in ipairs({0,6}) do
+        local moved=V(1500,0,900)
+        local state={time=0,prev={swing=true},course={machine={loco={shakeRoll=roll},mount=function()
+            return function() return moved end end,tracked={}}}}
+        G.cast(pawn,state,zero,aim)
+        W.hit=function() end
+        state.time=1
+        G.tick(pawn,state,1/60,zero,aim,V(0,1,0),zero,zero,zero,false)
+        moved=V(1500,90,900) -- 54 m/s for one frame
+        state.time=1+1/60
+        G.tick(pawn,state,1/60,zero,aim,V(0,1,0),zero,zero,zero,false)
+        local let=not state.grip or state.grip.release~=nil
+        if roll==0 then check("a leaping anchor drops the line",let) else check("the Shake never tears off your hook",not let) end
+        G.reset(pawn,state)
+        W.hit=function() return at,zero,nil end
+    end
+end
 -- A fast approach should spool at the closing speed. Coasting on a
 -- loose line must leave the character velocity alone, even on static walls.
 do

@@ -76,6 +76,7 @@ function Fx.make(m,kind,opt)
     if not ok or not W.valid(a) then return nil end
     m.fxActors[#m.fxActors+1]=a
     local c=a.StaticMeshComponent
+    W.overWater(c)
     local mid=c:CreateDynamicMaterialInstance(0,c:GetMaterial(0),FName("None"))
     local h=setmetatable({actor=a,mid=mid,sent={},clock=0,on=true},Handle)
     if opt.parent~=false then

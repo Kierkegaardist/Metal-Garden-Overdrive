@@ -1600,6 +1600,17 @@ do
                     if hooked then check("shake: a hooked player keeps hold and is paid for it",flung==nil and sh.held==true and cm.boss.overdriveUntil>=(cm.time or 0)+4)
                     else check("shake: boots on the deck are thrown over the low side",flung~=nil and flung.Z>0 and not sh.held) end
                 end
+                -- In the air without a line: safe, but nothing to be paid for.
+                Shake.reset(cm)
+                cm.hooked=false
+                sh.phase,sh.age,sh.side,sh.thrown,sh.held="shake",Shake.THROW-.01,1,false,nil
+                player.CharacterMovement.Velocity=nil
+                local boss=require("colossus_boss")
+                local footing=boss.footing
+                boss.footing=function() return nil end
+                Shake.tick(cm,player,cm:getDeckPoint({X=0,Y=2700,Z=700}),false,.02,nil)
+                boss.footing=footing
+                check("shake: a lucky jump is safe but not paid for",player.CharacterMovement.Velocity==nil and not sh.held)
                 cm.hooked=nil
                 Shake.reset(cm)
                 check("shake: reset levels the hull",cm.loco.shakeRoll==0 and sh.phase=="idle")

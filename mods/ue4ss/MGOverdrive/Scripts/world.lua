@@ -308,6 +308,12 @@ local function burst(p,key,pos,scale,rot)
     slot.untilTime=owner.time+limit[2]
     return slot.comp
 end
+-- The bay is one translucent sheet that sorts by its middle, far away. Left
+-- alone it paints over any spray or fire that stands in front of it.
+function W.overWater(c)
+    if W.valid(c) and c.SetTranslucentSortPriority then c:SetTranslucentSortPriority(2) end
+    return c
+end
 -- The stock dust blooms over more than a second. Run it fast for a jet.
 function W.jet(p,key,pos,scale,rate)
     local c=W.vfx(p,key,pos,scale)
@@ -323,7 +329,7 @@ function W.vfx(p,key,pos,scale,rot)
     local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
     if not gs or not gs.SpawnEmitterAtLocation then return end
     local ok,comp=pcall(gs.SpawnEmitterAtLocation,gs,p,particle,pos,rot or {},v(sc,sc,sc),true,0,true)
-    if ok then return comp end
+    if ok then return owner and W.overWater(comp) or comp end
 end
 function W.loopVfx(p,key,pos,scale,rot)
     local path=vfx[key]
@@ -334,7 +340,7 @@ function W.loopVfx(p,key,pos,scale,rot)
     local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
     if not gs or not gs.SpawnEmitterAtLocation then return end
     local ok,comp=pcall(gs.SpawnEmitterAtLocation,gs,p,particle,pos,rot or {},v(sc,sc,sc),false,0,true)
-    if ok then return comp end
+    if ok then return owner and W.overWater(comp) or comp end
 end
 function W.stopVfx(comp)
     if not W.valid(comp) then return end

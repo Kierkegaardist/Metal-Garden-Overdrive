@@ -1,3 +1,32 @@
+# Metal Garden Overdrive — Unreleased (The Scrape: light, water and a machine that fights back)
+
+## What changed
+
+- **The Scrape wakes up.** You find it asleep on its knees. The boilers catch, the lights climb from the feet to the Crown, the horn goes and it stands.
+- **The Harbor Lantern.** A lamp on the Crown sweeps a hard beam round the bay. Stay out of the light. If it catches you the pool stops dead and fuel bottles land inside it. An aimed shot puts the lens out, even from the water.
+- **The Shake.** After two systems are gone the ship leans, waits and whips the other way. Hook something and hold on, or get thrown off.
+- **Turn its own grab into an anchor.** Shoot the striped brake at the head of the bow crane. The grab falls into the bay, bites, and drags the bow down to its knees until it tears loose.
+- **The Eye and the bells were rebuilt around what you can see.** The light that hurts is the light on the ground, and the plates that hurt are the plates that move.
+- **A new finale.** The hull goes down in lurches, real parts tear off and fall, fire takes the decks one stretch at a time and the sea stands up where it lands.
+- **New surfaces on the whole ship.** Board-marked concrete, worn plate and rust with real relief, shade and shine. In the storm the decks darken, puddle and ring with rain.
+- **175 working lamps,** pipe runs, chains and cables on every deck. Break a system and its circuit goes dark.
+- **Living air and water.** Smoke that thickens with the engines, water sheeting off lifted feet, gulls that scatter, wounds that burn for the rest of the fight.
+- The custom package is smaller than before (57 MB, was 69 MB).
+
+## Known problems
+
+- No human playtest yet. All checks are automated runs plus screenshots.
+- Rare crash inside UE4SS: once in about 35 automated runs, when leaving the main menu. Older builds crashed the same way in four runs. The cause isn't known.
+- The collapse can drop a frame or two (30 to 45 ms) as each big part breaks away.
+
+## Checks
+
+- 1,527 offline Lua 5.4 checks (1,326 course + 201 unit), 0 failures.
+- Live automated runs of the boss, collapse, finale, anchor, Shake and Lantern exited cleanly with the real save untouched.
+- 13.7 ms a frame at the 144 cap on the test PC. The 30 and 60 caps hold.
+
+---
+
 # Metal Garden Overdrive — v0.6.1 Release Notes (The Scrape, combat and motion pass)
 
 ## What changed

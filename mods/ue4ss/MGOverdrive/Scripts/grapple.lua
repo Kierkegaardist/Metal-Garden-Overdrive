@@ -258,7 +258,11 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         else
             baseVelocity=M.scale(add(point,g.anchor,-1),1/math.max(dt,0.001))
             g.anchor=point
-            if W.len(baseVelocity)>3600 then G.release(p,s) return end
+            -- An anchor that jumps has been reset. A ship shaking itself is meant
+            -- to be held on to, however fast it takes the anchor with it.
+            local machine=s.course and s.course.machine
+            local rolling=machine and machine.loco and math.abs(machine.loco.shakeRoll or 0)>.05
+            if W.len(baseVelocity)>(rolling and 14000 or 3600) then G.release(p,s) return end
             -- Solve in the contact frame. World velocity already includes
             -- the impulse on release, including a rotating rim's tangent.
             vel=add(vel,baseVelocity,-1)

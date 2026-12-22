@@ -15,7 +15,7 @@ local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local Lantern={}
 Lantern.OFF=v(-920,-20,14860)
-Lantern.HP=70
+Lantern.HP=120
 Lantern.POOL=900        -- radius of the light, and of the barrage
 Lantern.CATCH=0.35      -- continuous light before it commits to you
 Lantern.HOLD=1.7        -- aiming, still following

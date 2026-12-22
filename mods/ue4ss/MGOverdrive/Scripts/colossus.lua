@@ -10,6 +10,7 @@ local Crew=require("colossus_crew")
 local Dismantle=require("colossus_dismantle")
 local Collapse=require("colossus_collapse")
 local Fall=require("colossus_fall")
+local Anchor=require("colossus_anchor")
 local Atmosphere=require("colossus_atmosphere")
 local Warden=require("colossus_warden")
 local Boss=require("colossus_boss")
@@ -755,6 +756,24 @@ local function fallLocks(m,p,dt)
     if #list==0 then m.castings=nil end
 end
 
+-- The Lantern and the winch brake are fought from the water, further off than a
+-- bullet normally carries. A shot aimed true at either one goes the distance.
+function Colossus:reach(eye,dir,range)
+    if self.impervious or self.stage~="hunt" then return range end
+    local la,an=self.lantern,self.anchor
+    for _,t in ipairs({
+        la and la.info and la.phase~="dark" and {Lantern.OFF,430} or false,
+        an and an.brake and an.phase=="ready" and {Anchor.TIP,900} or false,
+    }) do
+        if t then
+            local d=W.add(self:getDeckPoint(t[1]),eye,-1)
+            local along=d.X*dir.X+d.Y*dir.Y+d.Z*dir.Z
+            if along>range and along<Lantern.RANGE and W.len(W.add(d,dir,-along))<t[2] then range=along+1200 end
+        end
+    end
+    return range
+end
+
 function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
     if self.impervious or not W.valid(actor) then return false end
     if Warden.isActor(self,actor) then
@@ -823,6 +842,8 @@ function Colossus:hit(p,actor,damage,weapon,point,eye,charge,component)
         return Boilers.hitGrate(p,self,part,damage,weapon,point,charge)
     elseif part.kind=="boiler_valve" then
         return Boilers.hitValve(p,self,part,damage,weapon,point,charge)
+    elseif part.kind=="anchor" then
+        return Anchor.hit(p,self,damage,weapon,point,charge)
     elseif part.kind=="lantern" then
         return Lantern.hit(p,self,damage,weapon,point,charge)
     elseif part.kind=="bow_eye" then
@@ -1103,6 +1124,7 @@ function Colossus:reset(cycleConfig)
     Lantern.reset(self)
     Shake.reset(self)
     Fall.reset(self)
+    Anchor.reset(self)
     shutterPose(self,nil,true)
     Loco.reset(self.loco,"stride")
     self:applyMutator(self.mutatorSpec or MUTATORS[1])
@@ -1138,6 +1160,7 @@ function Colossus:clear()
     clearSpray(self)
     Lantern.clear(self)
     Shake.clear(self)
+    Anchor.clear(self)
     Fall.clear(self)
     Life.clear(self)
     Fx.clear(self)
@@ -1344,6 +1367,7 @@ function Colossus:tick(p,pos,dt,ground,runState)
     Power.tick(self,p,dt)
     Lantern.tick(self,p,pos,dt,runState)
     Shake.tick(self,p,pos,ground,dt,runState)
+    Anchor.tick(self,p,pos,dt,runState)
     Fall.tick(self,p,pos,dt)
     Life.tick(self,p,pos,dt)
     fallLocks(self,p,dt)
@@ -1744,6 +1768,7 @@ function C.build(p,f)
     self.fresh=true
     Life.build(self,p)
     Fall.build(self,p)
+    Anchor.build(self,p,keep)
     Lantern.build(self,p,keep)
     Shake.build(self)
     Power.build(self,p,loadedClasses)

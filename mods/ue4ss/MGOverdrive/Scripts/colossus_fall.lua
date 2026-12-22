@@ -98,9 +98,7 @@ function Fall.chain(m) if m.fall then m.fall.chain=0 end end
 
 -- A real part comes away: a loose copy of it falls, the original is put aside
 -- by the caller. parts = other actors that ride on it.
-function Fall.loose(m,p,actor,vel,spin,opt)
-    if not (m.fxClass and next(m.fxClass)) or not W.valid(actor) then return nil end
-    opt=opt or {}
+function Fall.copy(p,actor,with)
     local function copy(src)
         local c0=src.StaticMeshComponent
         if not W.valid(c0) or not W.valid(c0.StaticMesh) then return nil end
@@ -120,14 +118,21 @@ function Fall.loose(m,p,actor,vel,spin,opt)
     end
     local a,at,rot,s,mesh=copy(actor)
     if not a then return nil end
-    local b=mesh:GetBounds()
-    local com=opt.com or v(b.Origin.X*s.X,b.Origin.Y*s.Y,b.Origin.Z*s.Z)
-    local e=v(b.BoxExtent.X*s.X,b.BoxExtent.Y*s.Y,b.BoxExtent.Z*s.Z)
     local riders={}
-    for _,src in ipairs(opt.riders or {}) do
+    for _,src in ipairs(with or {}) do
         local r=copy(src)
         if r then r:K2_AttachToActor(a,FName("None"),1,1,1,false) riders[#riders+1]=r end
     end
+    return a,at,rot,s,mesh,riders
+end
+function Fall.loose(m,p,actor,vel,spin,opt)
+    if not (m.fxClass and next(m.fxClass)) or not W.valid(actor) then return nil end
+    opt=opt or {}
+    local a,at,rot,s,mesh,riders=Fall.copy(p,actor,opt.riders)
+    if not a then return nil end
+    local b=mesh:GetBounds()
+    local com=opt.com or v(b.Origin.X*s.X,b.Origin.Y*s.Y,b.Origin.Z*s.Z)
+    local e=v(b.BoxExtent.X*s.X,b.BoxExtent.Y*s.Y,b.BoxExtent.Z*s.Z)
     local d={actor=a,riders=riders,real=true,com=com,rot0=rot,pos=L.localToWorld(com,at,rot),
         rot={Pitch=0,Yaw=0,Roll=0},vel=vel,spin=spin,age=0,ttl=opt.ttl or 14,splashed=false,
         radius=opt.radius or clamp((e.X+e.Y+e.Z)/3*.7,120,900),force=opt.force or clamp(math.max(e.X,e.Y,e.Z)/1600,.25,1)}

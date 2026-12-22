@@ -146,6 +146,7 @@ local function shoot(p,s,resolve,charge,overcharged)
     local eye,dir=sight(p)
     local coil=charge~=nil
     local range=coil and 2400+13600*charge or 9500
+    if s.machine and s.machine.reach then range=s.machine:reach(eye,dir,range) end
     local limit=coil and 1+math.floor(5*charge) or 1
     local finish=add(eye,dir,range)
     local ignore={p}

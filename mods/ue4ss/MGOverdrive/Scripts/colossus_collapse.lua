@@ -88,7 +88,8 @@ end
 -- The forty-two metre load goes into the bay, falls and buckets and all, and
 -- the bow springs up without it.
 function Collapse.dropGrab(p,m,co)
-    if not W.valid(m.grab) then return end
+    -- Already on the bottom: it was dropped as an anchor.
+    if not W.valid(m.grab) or m.anchor and m.anchor.copy then return end
     local riders={}
     for _,j in ipairs(m.jaws or {}) do riders[#riders+1]=j.actor end
     if not Fall.loose(m,p,m.grab,v(0,0,-60),v(3,2,5),{com=v(0,0,-3700),riders=riders,force=1,radius=650,ttl=16}) then return end

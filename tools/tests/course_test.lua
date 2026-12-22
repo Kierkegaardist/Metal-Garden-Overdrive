@@ -1605,6 +1605,34 @@ do
                 check("shake: reset levels the hull",cm.loco.shakeRoll==0 and sh.phase=="idle")
             end
 
+            -- Anchor: the falls always lie along the cable, whatever the ship does.
+            local Anchor=require("colossus_anchor")
+            local far=0
+            for i=0,11 do
+                local tip={X=9000*math.cos(i),Y=9000*math.sin(i),Z=12000-i*500}
+                local head,rot=Anchor.pose({X=100,Y=-50,Z=0},tip,i*.6)
+                local lip=Loco.localToWorld({X=0,Y=0,Z=-Anchor.DEPTH},head,rot)
+                far=math.max(far,math.abs(lip.X-100),math.abs(lip.Y+50),math.abs(lip.Z))
+                local d=Loco.localToWorld({X=0,Y=0,Z=1},{X=0,Y=0,Z=0},rot)
+                local len=math.sqrt((tip.X-100)^2+(tip.Y+50)^2+tip.Z^2)
+                far=math.max(far,1000*(1-(d.X*(tip.X-100)+d.Y*(tip.Y+50)+d.Z*tip.Z)/len))
+            end
+            check("anchor: buckets stay where they bit and point at the boom",far<2,far)
+            check("anchor: it is a chance to board, not a stunlock",Anchor.REST>=2.5*Anchor.HOLD)
+            local eye=cm:getDeckPoint({X=20000,Y=9000,Z=-8000})
+            local lens=cm:getDeckPoint(Lantern.OFF)
+            local d={X=lens.X-eye.X,Y=lens.Y-eye.Y,Z=lens.Z-eye.Z}
+            local n=math.sqrt(d.X^2+d.Y^2+d.Z^2)
+            local dir={X=d.X/n,Y=d.Y/n,Z=d.Z/n}
+            local keepInfo=cm.lantern.info
+            cm.lantern.info={hp=1}
+            check("reach: a true shot at the lens carries from the water",cm:reach(eye,dir,9500)>n)
+            check("reach: a miss does not",cm:reach(eye,{X=dir.X,Y=dir.Y,Z=dir.Z+.05},9500)==9500)
+            cm.lantern.phase="dark"
+            check("reach: nor does a shot at a dead lamp",cm:reach(eye,dir,9500)==9500)
+            cm.lantern.phase="sweep"
+            cm.lantern.info=keepInfo
+
             -- Waking: every circuit is dark, then on, in order from the pads up.
             local ok=true
             for i=1,#Power.ORDER do

@@ -11,7 +11,7 @@
 - **New surfaces on the whole ship.** Board-marked concrete, worn plate and rust with real relief, shade and shine. In the storm the decks darken, puddle and ring with rain.
 - **300 working lamps,** pipe runs, chains and cables on every deck. Break a system and its circuit goes dark. Shoot a lamp and it stays out.
 - **The Keel Bell takes the lights with it.** Each hammer blow drags every lamp on the ship down, deeper each time, while the hatches open on beds of coals that burn brighter with every beat. Then it goes black and the lids slam. You can count it whichever way you face.
-- **A real underside.** The hull you cross the bay under has frames, pipe trunks, ash doors over the furnaces, chains and floodlights. So does every landing, catwalk, hoist and chute you hook past on the way up, and the lamps on the moving ones move with them. Every beam on the ship is riveted steel instead of a stretched block.
+- **A real underside.** The hull you cross the bay under has frames, pipe trunks, ash doors over the furnaces, chains and floodlights. So does every landing, catwalk, hoist and chute you hook past on the way up, and the lamps on the moving ones move with them. The boiler shafts have steam mains, valve wheels and gauges. Every beam on the ship is riveted steel instead of a stretched block.
 - **Living air and water.** Smoke that thickens with the engines, water sheeting off lifted feet, gulls that scatter, wounds that burn for the rest of the fight.
 - The custom package is smaller than before (65 MB, was 69 MB).
 - **Fixed a rare crash at the main menu.** The mod ran a menu timer on the wrong thread. This is the crash older builds had too.
@@ -25,7 +25,7 @@
 
 - 1,543 offline Lua 5.4 checks (1,341 course + 202 unit), 0 failures.
 - Live automated runs of the boss, collapse, finale, anchor, Shake and Lantern exited cleanly with the real save untouched.
-- 14.3 ms a frame at the 144 cap on the test PC. The 30 and 60 caps hold.
+- 14.1 ms a frame at the 144 cap on the test PC. The 30 and 60 caps hold.
 
 ---
 

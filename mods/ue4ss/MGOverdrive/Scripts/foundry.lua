@@ -162,6 +162,11 @@ function F.tick(p,f,pos,ground,dt,attached,runState)
     f.runTime=(f.runTime or 0)+(dt or 0)
     if f.machine then
         f.machine.hooked=attached and true or false
+        -- Where on the ship the line holds: nil when it holds something else, or nothing.
+        local g=attached and runState and runState.grip
+        local part=g and W.valid(g.actor) and f.machine.tracked and f.machine.tracked[g.actor:GetAddress()]
+        f.machine.hookedPart=part or nil
+        f.machine.hookedAt=part and g.anchor or nil
         f.machine:tick(p,pos,dt,ground,runState)
     elseif f.lift then f.lift:tick(dt) end
     local layout=f.layout or stack

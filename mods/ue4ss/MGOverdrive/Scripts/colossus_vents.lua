@@ -4,6 +4,7 @@
 -- column standing on it is the hit volume, and a shut lid is always safe.
 local W=require("world")
 local L=require("colossus_loco")
+local Threat=require("colossus_threat")
 local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local Vents={}
@@ -67,7 +68,15 @@ local function solid(lid,on)
     if W.valid(lid.actor) and lid.actor.SetActorEnableCollision then lid.actor:SetActorEnableCollision(on) end
 end
 
+local function hush(pg,landed)
+    local w=pg.tell
+    if not w then return end
+    pg.tell=nil
+    if landed then Threat.land(w) else w.over=true end
+end
+
 function Vents.reset(pg)
+    hush(pg)
     pg.lastDeck,pg.drift=nil,nil
     burn(pg,nil,0,0)
     pg.phase="idle"
@@ -110,6 +119,7 @@ function Vents.scalds(lid,height,q)
 end
 
 function Vents.cancel(pg)
+    hush(pg)
     if pg.phase=="telegraph" or pg.phase=="purge" then pg.phase,pg.age="idle",0 end
 end
 
@@ -124,6 +134,7 @@ function Vents.tick(m,p,pg,pos,q,dt,ruptured,claim,hurt,H)
     if ruptured then
         -- The boiler is gone. Lids hang open over a harmless wisp.
         pg.phase="ruptured"
+        hush(pg)
         burn(pg,nil,0,0)
         for i,lid in ipairs(pg.lids) do
             settle(pg,lid,62+9*i,dt,5)
@@ -144,11 +155,15 @@ function Vents.tick(m,p,pg,pos,q,dt,ruptured,claim,hurt,H)
     if pg.phase=="idle" then
         for _,lid in ipairs(pg.lids) do settle(pg,lid,0,dt,9) end
         burn(pg,nil,0,0)
-        if pg.age>=Vents.COOLDOWN and Vents.near(pg,q) and claim(m,"steam",pg) then
+        if pg.age>=Vents.COOLDOWN*(pg.lull or 1) and Vents.near(pg,q) and claim(m,"steam",pg) then
             pg.phase,pg.age="telegraph",0
             pg.order=lane(pg,q).X>Vents.LIDS[2] and {1,2,3} or {3,2,1}
             for _,lid in ipairs(pg.lids) do lid.struck,lid.blown,lid.fxAt,lid.crew=false,false,0,0 end
-            local first=m:getDeckPoint(pg.lids[pg.order[1]].off)
+            local lid=pg.lids[pg.order[1]]
+            local first=m:getDeckPoint(lid.off)
+            local clock=dt>0 and (m.stepDt or dt)/dt or 1
+            pg.tell=Threat.warn(m,{kind="steam",answer="move",radius=320,power=.4,lands=Vents.WARN*clock,
+                at=function() return m:getDeckPoint(lid.off) end})
             W.fxAt(p,"steamValve",first,0.62,0.9,"purge_valve_"..pg.id)
             if m.announce then m:announce("STEAM IN THE DUCT — OFF THE LIDS",1.8) end
         end
@@ -178,6 +193,7 @@ function Vents.tick(m,p,pg,pos,q,dt,ruptured,claim,hurt,H)
         elseif blow<Vents.BLAST then
             if not lid.blown then
                 lid.blown=true
+                hush(pg,true)
                 lid.fxAt=0
                 W.vfx(p,"sparks",wp,1.2)
                 W.fxAt(p,"impactLarge",wp,1.15,0.75,"purge_lid_"..pg.id..id)
@@ -203,7 +219,7 @@ function Vents.tick(m,p,pg,pos,q,dt,ruptured,claim,hurt,H)
             end
             if q and not lid.struck and Vents.scalds(lid,height,lane(pg,q)) then
                 lid.struck=true
-                hurt(p,m,pos,wp,Vents.DAMAGE,add(v(0,0,680),unit(v(pos.X-wp.X,pos.Y-wp.Y,0)),520),1)
+                hurt(p,m,pos,wp,Vents.DAMAGE,add(v(0,0,680),unit(v(pos.X-wp.X,pos.Y-wp.Y,0)),520))
             end
         else
             settle(pg,lid,0,dt,9)

@@ -258,8 +258,13 @@ function P.drive(p,s,e,ep,pos)
         facing=unit(add(aim,ep,-1))
     end
     local rot={Yaw=math.deg(math.atan(facing.Y,facing.X)),Pitch=0,Roll=0}
-    a:K2_SetActorRotation(rot,false)
-    if W.valid(a.Controller) then a.Controller:SetControlRotation(rot) end
+    -- A turn too small to see waits, but never longer than a tenth of a second.
+    local turned=e.yaw and math.abs((rot.Yaw-e.yaw+180)%360-180) or 360
+    if turned>.3 or t>=(e.turnAt or 0) then
+        e.yaw,e.turnAt=rot.Yaw,t+.1
+        a:K2_SetActorRotation(rot,false)
+        if W.valid(a.Controller) then a.Controller:SetControlRotation(rot) end
+    end
     if t-e.born<0.45 then return end
     if s.arena.crewDrive then
         return s.arena.crewDrive(p,s,e,ep,pos,dir,dist,ground,detour,damage)

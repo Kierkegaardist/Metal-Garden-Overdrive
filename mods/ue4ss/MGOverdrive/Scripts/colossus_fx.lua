@@ -6,7 +6,7 @@ local W=require("world")
 local L=require("colossus_loco")
 
 local Fx={}
-Fx.BUDGET=164
+Fx.BUDGET=164      -- swarms. Lamps and soot shells share the list below but not this count
 Fx.NAMES={"Plume","Fall","Ember","Gull","Rain","Beam","Ripple"}
 
 local Handle={}
@@ -41,7 +41,7 @@ function Handle:run(dt,rate)
     self:set("Clock",self.clock)
 end
 function Handle:move(pos,rot)
-    if W.valid(self.actor) then self.actor:K2_SetActorLocationAndRotation(pos,rot or {},false,{},true) end
+    W.place(self.actor,pos,rot or {Pitch=0,Yaw=0,Roll=0},not self.loose)
 end
 -- One throw. The swarm hides itself again once it has landed.
 function Handle:burst(pos,seconds,rot)
@@ -59,12 +59,13 @@ function Handle:age(dt)
 end
 
 -- off/rot are in the frame of parent (hull by default). parent=false stays loose.
+-- upright: rides its parent but keeps its own heading and size, whatever that one does.
 function Fx.make(m,kind,opt)
     local cls=m.fxClass and m.fxClass[kind]
     if not cls then return nil end
     opt=opt or {}
     m.fxActors=m.fxActors or {}
-    if #m.fxActors>=Fx.BUDGET then return nil end
+    if (m.fxMade or 0)>=Fx.BUDGET then return nil end
     local pos,rot
     if opt.parent==false then pos,rot=m:toWorld(W.v(0,0,-6000)),{}
     else
@@ -75,16 +76,21 @@ function Fx.make(m,kind,opt)
     local ok,a=pcall(function() return m.fxWorld:GetWorld():SpawnActor(cls,pos,rot) end)
     if not ok or not W.valid(a) then return nil end
     m.fxActors[#m.fxActors+1]=a
+    m.fxMade=(m.fxMade or 0)+1
     local c=a.StaticMeshComponent
     W.overWater(c)
     local mid=c:CreateDynamicMaterialInstance(0,c:GetMaterial(0),FName("None"))
-    local h=setmetatable({actor=a,mid=mid,sent={},clock=0,on=true},Handle)
+    local h=setmetatable({actor=a,mid=mid,sent={},clock=0,on=true,loose=opt.parent==false},Handle)
     if opt.parent~=false then
         local to=opt.parent or m.hullRoot
         if W.valid(to) then
             a:K2_AttachToActor(to,FName("None"),1,1,1,false)
             -- Smoke rises straight up however far the ship has rolled.
-            if (kind=="Plume" or kind=="Ember" or kind=="Gull") and c.SetAbsolute then
+            if opt.upright and c.SetAbsolute then
+                c:SetAbsolute(false,true,true)
+                c:K2_SetWorldRotation(opt.rot or {Pitch=0,Yaw=0,Roll=0},false,{},true)
+                a:SetActorScale3D(opt.scale or W.v(1,1,1))
+            elseif (kind=="Plume" or kind=="Ember" or kind=="Gull") and c.SetAbsolute then
                 c:SetAbsolute(false,true,false)
                 c:K2_SetWorldRotation({Pitch=0,Yaw=0,Roll=0},false,{},true)
             end
@@ -101,7 +107,7 @@ end
 
 function Fx.clear(m)
     for _,a in ipairs(m.fxActors or {}) do W.destroy(a) end
-    m.fxActors=nil
+    m.fxActors,m.fxMade=nil,nil
 end
 
 return Fx

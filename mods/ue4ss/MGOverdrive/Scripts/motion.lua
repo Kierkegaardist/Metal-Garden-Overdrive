@@ -115,14 +115,15 @@ function M.pull(velocity, offsetToAnchor, wish, dt, reel)
     return out
 end
 
--- At the bottom of an overhead swing, turn line tension into horizontal speed.
+-- Letting go of a taut swing keeps all of its speed and adds a little of its own,
+-- most under the anchor and nothing on a line that runs level.
 function M.sling(vel,delta,load)
     local dir=norm(delta)
-    local speed=hlen(vel)
-    if speed<650 or dir.Z<0.7 then return vel end
+    local speed=len(vel)
+    if speed<650 or dir.Z<=0.3 then return vel end
     local tangent=math.max(0,1-math.abs(dot(dir,vel))/speed)
-    local gain=math.max(1,math.min(3000/speed,1+0.21*(load or 1)*tangent*(dir.Z-0.7)/0.3))
-    return vec(vel.X*gain,vel.Y*gain,vel.Z)
+    local gain=math.max(1,math.min(3000/speed,1+0.17*(load or 1)*tangent*math.min(1,(dir.Z-0.3)/0.4)))
+    return vec(vel.X*gain,vel.Y*gain,vel.Z>0 and vel.Z*gain or vel.Z)
 end
 
 -- Dash -------------------------------------------------------------------
@@ -206,42 +207,107 @@ function M.recoil(vel,aim,ground)
     return clampLen(out,math.max(3200,len(vel)))
 end
 
--- A line can pull but cannot push. Predict extension at the end of the
--- step so the catch works even when a fast swing crosses the slack boundary.
-function M.pendulum(vel,delta,wish,dt,rope,reel)
-    local axis,dist=norm(delta)
-    dt=math.min(dt,0.05)
-    if dist<EPS or dt<=0 then return vel,0 end
-    local along=dot(vel,axis)
-    local tangent=sub(vel,scale(axis,along))
-    local steer=sub(wish,scale(axis,dot(wish,axis)))
-    local speed=len(tangent)
-    local bend=speed*speed/math.max(200,dist)
-    local gap=dist-rope
-    local strain=gap+dt*(0.5*bend*dt-along)
-    local taut=math.max(0,math.min(1,1+strain/65))
-    -- Pump at the bottom of the arc. Lateral input still banks higher up.
-    local pump=math.max(0,dot(steer,tangent)/math.max(1,speed))*math.max(0,axis.Z)
-    local drive=1800+taut*(1050+980*pump)
-    tangent=add(tangent,scale(steer,drive*dt))
-    local correction=0
-    if strain>0 then
-        local wanted=math.min(1900,0.5*bend*dt+math.min(gap/dt,math.max(0,gap)*14+(reel or 0)))
-        correction=math.max(0,wanted-along)
-        -- Round the corner on a fast catch. Only recover part of the outward
-        -- speed, and only along an existing swing or a deliberate steer.
-        if along<0 and correction>0 then
-            local direction,n=norm(tangent)
-            if n>100 then
-                local lost=along*along-math.min(0,along+correction)^2
-                tangent=scale(direction,math.sqrt(n*n+0.48*lost))
+-- The grapple line. One solver for both halves of the move, blended by c.reel:
+--   reel 1  the winch hauls you down the line. Speed comes on hard, then builds.
+--           You drift toward whatever you look at, so the view steers the flight.
+--   reel 0  the line is a rope of fixed length. Speed you had becomes swing.
+-- vel, delta (anchor minus player) and c are never changed.
+-- c: reel 0..1, pay 0..1 (let line out), rope, rest (where the haul stops),
+--    aim, wish, toward 0..1, gravity (the engine's, per s), hoist (cm/s of line to
+--    take in to clear the floor), exit (speed to carry through the end, default 0).
+-- Returns velocity, rope length, load 0..1, taut.
+M.LINE = {
+    SPEED=2450, BITE=14000, HAUL=4300,  -- top speed, pull at the start and at speed
+    BRAKE=6800,                         -- deceleration into the anchor
+    LOOK=2300, WISH=950, SETTLE=1.7,    -- sideways flight while hauling
+    CARRY=0.95,                         -- gravity taken up by the winch
+    TAKE=2400, PAY=1050,                -- slack taken up, line let out (cm/s)
+    CATCH=26, KEEP=0.82,                -- how fast a fall is caught, energy kept
+    PUMP=1900, PUMP_SPEED=2300,         -- steering in a swing
+    MAX=2900,
+    SLIP=9000,    -- the most the line can wrench you, cm/s^2; past that the drum slips
+}
+local function smooth(x) x=math.max(0,math.min(1,x)) return x*x*(3-2*x) end
+M.smooth=smooth
+function M.line(vel,delta,c,dt)
+    local L=M.LINE
+    local v,d=clean(vel),clean(delta)
+    local rope=c.rope
+    local rest=c.rest or 190
+    dt=math.min(num(dt),0.1)
+    if dt<=0 or len(d)<EPS then return v,rope,0,false end
+    local cap=math.max(L.MAX,len(v))
+    local reel,pay,exit=c.reel or 0,c.pay or 0,c.exit or 0
+    local aim,wish=c.aim or vec(),c.wish or vec()
+    local n=math.max(1,math.ceil(dt*120-1e-6))
+    local h=dt/n
+    local peak,taut=0,false
+    for _=1,n do
+        local axis,dist=norm(d)
+        if dist<EPS then break end
+        local along=dot(v,axis)
+        local before=along
+        local side=sub(v,scale(axis,along))
+        local wishSide=sub(wish,scale(axis,dot(wish,axis)))
+        if reel>0 then
+            local room=math.max(0,dist-rest)
+            local up=(c.gravity or 0)*L.CARRY*reel*math.min(1,room/350)*h
+            along=along+up*axis.Z
+            side=add(side,scale(sub(vec(0,0,1),scale(axis,axis.Z)),up))
+            local top=math.min(L.SPEED,math.sqrt(exit*exit+2*L.BRAKE*room))
+            if exit==0 then top=math.min(top,room*10) end
+            if along<top then
+                local bite=1-smooth(along/1500)
+                along=math.min(top,along+(L.HAUL+(L.BITE-L.HAUL)*bite)*reel*h)
+            elseif top<L.SPEED then
+                along=math.max(top,along-L.BRAKE*2.5*reel*h)
+            end
+            local look=sub(aim,scale(axis,dot(aim,axis)))
+            -- Strafe bends the flight. Forward does not: the line already goes there.
+            local ahead=norm(vec(axis.X,axis.Y,0))
+            local strafe=sub(wish,scale(ahead,dot(wish,ahead)))
+            strafe=sub(strafe,scale(axis,dot(strafe,axis)))
+            local want=add(scale(look,L.LOOK),scale(strafe,L.WISH))
+            local settle=(L.SETTLE+2.6*(c.toward or 0)+(exit==0 and 7*(1-math.min(1,room/500)) or 0))*reel
+            side=add(side,scale(sub(want,side),1-math.exp(-settle*h)))
+        end
+        -- Line length. The haul follows you in; slack is wound up, never yanked.
+        if reel>0.5 then rope=math.min(rope,math.max(rest,dist)) end
+        rope=rope+L.PAY*pay*h
+        if dist<rope then rope=math.max(dist,rest,rope-L.TAKE*(1-pay)*h) end
+        if c.hoist then rope=math.max(rest,rope-c.hoist*h) end
+        local gap=dist-rope
+        taut=gap>-8
+        if gap>-1 then
+            -- Catch over a few frames, and turn the fall into swing.
+            local need=math.max(0,math.min(1200,gap*12))
+            if along<need then
+                local was=along
+                along=along+math.min(L.SLIP*h,(need-along)*(1-math.exp(-L.CATCH*h)))
+                if gap>45 then rope=dist-45 end
+                if was<0 then
+                    local dir,speed=norm(side)
+                    if speed<80 then dir=norm(wishSide) end
+                    local lost=was*was-math.min(0,along)^2
+                    if len(dir)>0.5 then side=scale(dir,math.sqrt(speed*speed+L.KEEP*lost)) end
+                end
             end
         end
-        along=along+correction
+        if reel<1 then
+            local going=dot(side,wishSide)/math.max(0.2,len(wishSide))
+            local room=1-smooth((going-L.PUMP_SPEED+900)/900)
+            side=add(side,scale(wishSide,(1-reel)*(taut and L.PUMP or 1100)*room*h))
+        end
+        peak=math.max(peak,math.abs(along-before)/h)
+        v=clampLen(add(side,scale(axis,along)),cap)
+        d=sub(d,scale(v,h))
     end
-    local load=math.min(1,taut*(0.20+0.31*math.max(0,axis.Z)+bend/6500)
-        +correction/math.max(1,dt*12000))
-    return clampLen(add(tangent,scale(axis,along)),3100),load
+    local spin=len(sub(v,scale(norm(d),dot(v,norm(d)))))
+    local load=0
+    if taut or reel>0 then
+        load=math.min(1,0.18+peak/16000+(taut and spin*spin/math.max(200,len(d))/5200 or 0)+reel*0.16)
+    end
+    return v,rope,load,taut
 end
 
 return M

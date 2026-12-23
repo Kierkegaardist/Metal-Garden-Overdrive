@@ -1,7 +1,19 @@
 local W,M,A=require("world"),require("motion"),require("arm")
 local E=require("encounters")
+local Threat=require("colossus_threat")
 local G={}
 local v,add=W.v,W.add
+-- Tunables --------------------------------------------------------------
+G.cfg={
+    SPEED=52000,                -- hook flight, cm/s
+    RINGS={1.3,2.6,4.0},        -- degrees of aim help when the exact ray finds nothing
+    REEL_IN=0.88,REEL_OUT=0.80, -- cos of the look angle that starts and ends the haul (28, 37 deg)
+    REST=190,REST_MOVING=245,   -- where the haul stops short of the anchor
+    GRACE=0.13,                 -- s a corner may cross the line before it lets go
+    LIP=170,                    -- a hook under a slab this near its rim catches the rim
+    LEDGE=420,                  -- an edge this far above the hook is climbed for you
+    GRAVITY=1225,
+}
 local CAST,RELEASE=A.launch,A.releaseTime
 local function clamp(x) return math.max(0,math.min(1,x)) end
 local function blend(x,target,dt,rate)
@@ -114,9 +126,39 @@ function G.reset(p,s)
         s.grip=nil
     end
 end
+-- The ship knocked you off (s.knock, set by Threat.hit). The line is cut, not let go: no
+-- slingshot, no slam window, and not one thing that may still steer the throw.
+-- Safe to call with no line out, which only tumbles you.
+function G.cut(p,s)
+    local g,now=s.grip,s.time or 0
+    if g and not g.release then
+        if g.resume then g.resume() g.resume=nil end
+        g.release,g.from,g.returnShape=now,g.tip,g.shape
+        g.snapped=g.latched
+        g.latched=false
+        W.fx(p,"ring",1.95,0.42,"line_cut",0.1)
+        W.fx(p,"spark",1.35,0.5,"line_cut_spark",0.1)
+        if g.tip then W.vfx(p,"sparks",g.tip,0.7) end
+        s.lag=add(s.lag or v(0,0,0),v(2.4*(g.side or 0),-4.2,2.6))
+    end
+    -- Held through the hit, the hook is thrown again the moment the lock ends.
+    if s.prev and s.prev.hook then s.castUntil=now+G.BUFFER s.rethrow=true end
+    s.aimSeen,s.aimReady,s.aimAt=nil,false,nil
+    s.tug=nil
+    s.tumble={start=now,power=s.knock and s.knock.kind=="toll" and 1.25 or 1}
+    -- Wall climbs, lips, landings and dash floors all rewrite velocity a little later in
+    -- the frame. The throw is the ship's, whole.
+    local f=s.flow
+    if f then
+        f.plant,f.over,f.lipEnd,f.thrust,f.leap=nil,nil,nil,nil,nil
+        f.carry,f.rushUntil,f.pace,f.edge,f.wall=nil,nil,nil,nil,nil
+    end
+    s.hullLandDampUntil=nil
+end
 function G.release(p,s)
     local g=s.grip
     if not g or g.release then return end
+    if s.knock then return G.cut(p,s) end
     if g.resume then g.resume() g.resume=nil end
     g.release=s.time
     g.from=g.tip
@@ -153,20 +195,104 @@ function G.release(p,s)
     end
     g.latched=false
 end
-function G.cast(p,s,eye,aim)
+-- What the hook would catch from here. The exact ray always wins. Only when it
+-- finds nothing do rings around the crosshair look for an edge just missed.
+-- only: 0 for the exact ray alone, or the one ring to look at.
+function G.find(p,s,eye,aim,only)
     local reach=s.arena and s.arena.reach or M.cfg.PULL_RANGE
-    local anchor,_,actor,component=trace(p,eye,add(eye,aim,reach))
-    local enemy=E.resolve(actor)
-    -- The trace already excludes cosmetic lights, trim and cable. Only living
-    -- encounter pawns can be tracked. A corpse must not become a fixed point.
-    if not anchor or (not enemy and E.member(actor)) or W.len(add(anchor,eye,-1))<130 then
-        return
+    local function try(dir)
+        local anchor,n,actor,component=trace(p,eye,add(eye,dir,reach))
+        if not anchor then return end
+        local enemy=E.resolve(actor)
+        -- The trace already excludes cosmetic lights, trim and cable. Only living
+        -- encounter pawns can be tracked. A corpse must not become a fixed point.
+        if (not enemy and E.member(actor)) or W.len(add(anchor,eye,-1))<130 then return nil,true end
+        return {anchor=anchor,n=n,actor=actor,component=component,enemy=enemy,reach=reach}
     end
-    local flight=0.032+W.len(add(anchor,eye,-1))/31500
+    local hit,blocked
+    if not only or only==0 then hit,blocked=try(aim) end
+    if hit or blocked or only==0 then return hit end
+    local right=W.unit(v(-aim.Y,aim.X,0))
+    if W.len(right)<0.5 then right=v(0,1,0) end
+    local up=v(aim.Y*right.Z-aim.Z*right.Y,aim.Z*right.X-aim.X*right.Z,aim.X*right.Y-aim.Y*right.X)
+    for j,ring in ipairs(G.cfg.RINGS) do
+        local best,near
+        local k=math.tan(math.rad(ring))
+        for i=0,(not only or only==j) and 7 or -1 do
+            local a=i*math.pi/4
+            hit=try(W.unit(add(add(aim,right,k*math.cos(a)),up,k*math.sin(a))))
+            local far=hit and W.len(add(hit.anchor,eye,-1))
+            if hit and (not near or far<near) then best,near=hit,far end
+        end
+        if best then best.assisted=true return best end
+    end
+end
+G.BUFFER=0.16
+-- Would a hook thrown now catch? Spread over ticks: the exact ray each time, one
+-- ring of the aim help at a time when that finds nothing.
+function G.ready(p,s,eye,aim)
+    if s.time<(s.hookLock or 0) then return false end      -- knocked off: nothing would catch
+    if s.time<(s.aimAt or 0) then return s.aimReady end
+    s.aimAt=s.time+0.05
+    if G.find(p,s,eye,aim,0) then s.aimReady,s.aimRing=true,nil return true end
+    s.aimRing=(s.aimRing or 0)%#G.cfg.RINGS+1
+    if G.find(p,s,eye,aim,s.aimRing) then s.aimSeen=s.time end
+    s.aimReady=s.time-(s.aimSeen or -1)<0.05*#G.cfg.RINGS+0.03
+    return s.aimReady
+end
+-- Nothing in reach. Say so, briefly, instead of ignoring the button.
+function G.whiff(p,s)
+    -- Letting go of the key while the lock runs is not a throw.
+    local held=s.rethrow
+    s.rethrow=nil
+    if held and s.time<(s.hookLock or 0) then return end
+    W.fx(p,"skim",1.5,0.10,"whiff",0.25)
+    W.sound(p,0.62)
+    s.lag=add(s.lag or v(0,0,0),v(-1.2,1.6,-0.8))
+end
+-- The top of a wall just above the hook, as an offset from it.
+local function edge(p,anchor,into)
+    local base=add(anchor,into,45)
+    local top,tn=W.hit(p,add(base,v(0,0,G.cfg.LEDGE)),add(base,v(0,0,-10)))
+    if not top or not tn or tn.Z<=0.72 or top.Z>=anchor.Z+G.cfg.LEDGE-8 then return end
+    -- Standing room, or it is a slot and not a ledge.
+    if W.hit(p,add(top,v(0,0,12)),add(top,v(0,0,205))) then return end
+    return top.Z-anchor.Z
+end
+-- A hook under a slab, just inside its rim, catches the rim: that is what you meant,
+-- and from there you can climb over instead of dangling underneath.
+local function lip(p,s,eye,found)
+    local n=found.n
+    if found.enemy or not n or n.Z>-0.7 or s.course and s.course.machine then return end
+    local into=W.unit(v(found.anchor.X-eye.X,found.anchor.Y-eye.Y,0))
+    if W.len(into)<0.5 then return end
+    local base=add(found.anchor,v(0,0,24))
+    local from=add(base,into,-G.cfg.LIP)
+    local face,fn=W.hit(p,from,base)
+    -- A hit where the trace starts means it began inside the slab: no rim near.
+    if not face or not fn or W.len(add(face,from,-1))<2 or math.abs(fn.Z)>0.3 or M.dot(fn,into)>-0.35 then return end
+    if not edge(p,face,W.unit(v(-fn.X,-fn.Y,0))) then return end
+    local block=trace(p,eye,face)
+    if block and W.len(add(block,face,-1))>30 then return end
+    found.anchor,found.n=face,fn
+end
+function G.cast(p,s,eye,aim)
+    local found=G.find(p,s,eye,aim)
+    if not found then return end
+    lip(p,s,eye,found)
+    local reach,anchor,actor,component,enemy=found.reach,found.anchor,found.actor,found.component,found.enemy
+    local flight=0.02+W.len(add(anchor,eye,-1))/G.cfg.SPEED
     local owner=s.armOwner or p
+    s.rethrow=nil
     s.gesture=nil -- only transfer ownership once the cast has a valid target
     if s.grip then owner=s.grip.player G.release(p,s) clear(s.grip) end
-    s.grip={reach=reach,enemy=enemy,player=owner,anchor=anchor,start=s.time,flight=flight,parts={},traceAt=0,stroke=0,load=0}
+    s.grip={reach=reach,enemy=enemy,player=owner,anchor=anchor,start=s.time,flight=flight,parts={},traceAt=0,stroke=0,load=0,
+        actor=actor,floor=not enemy and found.n and found.n.Z>0.7,hauling=true}
+    local n=found.n
+    if n and not enemy and math.abs(n.Z)<0.5 then
+        local into=W.unit(v(-n.X,-n.Y,0))
+        if W.len(into)>0.5 then s.grip.into,s.grip.ledge=into,edge(p,anchor,into) end
+    end
     local machine=s.course and s.course.machine
     if machine then
         local follow,fixed,pull=machine:mount(actor,component,anchor)
@@ -240,6 +366,69 @@ function G.contact(prev,delta)
     local t=math.max(0,math.min(1,-M.dot(prev,step)/math.max(0.001,M.dot(step,step))))
     return W.len(add(prev,step,t))<=188
 end
+local function machineRolling(s)
+    local machine=s.course and s.course.machine
+    return machine and machine.loco and math.abs(machine.loco.shakeRoll or 0)>.05
+end
+-- Where the haul flies to, as an offset from the hook. On a wall that is the spot you
+-- will hang from. With an edge just above and forward held, it is over that edge.
+local function over(p,g,wish)
+    if not g.ledge or g.pull or M.dot(wish,g.into)<0.25 then return end
+    return add(M.scale(g.into,-95),v(0,0,g.ledge+p.CapsuleComponent:GetScaledCapsuleHalfHeight()+50))
+end
+local function hang(p,g)
+    -- A floor is reached feet first, clear of its near edge.
+    if g.floor then return not g.pull and v(0,0,p.CapsuleComponent:GetScaledCapsuleHalfHeight()+120) or nil end
+    return g.into and not g.pull and add(M.scale(g.into,g.mount and -90 or -62),v(0,0,-125)) or nil
+end
+-- End of the haul. True when it let go of the line for the player.
+function G.arrive(p,s,g,vel,delta,lift,base)
+    local speed=W.len(vel)
+    if g.floor then
+        if W.len(delta)>330+speed*0.05 then return end
+        G.release(p,s)
+        return true
+    end
+    if not lift then return end
+    local left=add(delta,lift)
+    -- Over the top, or close enough that the next step is.
+    local above=left.Z<30
+    if not above or M.dot(left,g.into)>60+speed*0.05 then return end
+    G.release(p,s)
+    p.CharacterMovement:SetMovementMode(3,0)
+    local pace=math.min(1400,math.max(820,M.dot(vel,g.into)))
+    local out=v(g.into.X*pace,g.into.Y*pace,math.max(160,math.min(360,vel.Z)))
+    p.CharacterMovement.Velocity=base and add(out,base) or out
+    s.spent=false
+    s.lag=add(s.lag or v(0,0,0),v(0,-2.6,-2.4))
+    W.sound(p,1.15,true)
+    return true
+end
+-- Jump on the line: spring off it, keeping your speed. Into a wall it climbs,
+-- far enough to make an edge just above the hook.
+function G.leap(p,s,pos,vel,wish)
+    local g=s.grip
+    local out=add(vel,wish,math.max(0,math.min(420,900-M.dot(vel,wish))))
+    out.Z=math.max(850,math.min(1250,vel.Z*0.6+620))
+    if g.ledge and g.into and M.dot(wish,g.into)>0.25 then
+        local half=p.CapsuleComponent:GetScaledCapsuleHalfHeight()
+        local top=g.anchor.Z+g.ledge
+        local rise=top+half+75-pos.Z
+        if rise>0 and rise<850 then
+            local need=math.sqrt(2*G.cfg.GRAVITY*rise)
+            out.Z=math.max(need,math.min(out.Z,math.max(600,need*1.15)))
+            -- Up first, then in: too fast and you meet the underside of a slab.
+            local lift=(out.Z-math.sqrt(math.max(0,out.Z*out.Z-2*G.cfg.GRAVITY*(rise-70))))/G.cfg.GRAVITY
+            local room=M.dot(add(g.anchor,pos,-1),g.into)-50
+            local run=M.dot(out,g.into)
+            local most=math.max(-160,math.min(1050,room/math.max(0.1,lift)))
+            if run>most then out=add(out,g.into,most-run) end
+            s.flow.lipDir=g.into
+            s.flow.over={top=top,untilTime=s.time+1.1,velocity=M.scale(g.into,700),drift=true}
+        end
+    end
+    return out
+end
 function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
     local g=s.grip
     if not g then return end
@@ -271,11 +460,18 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
     local delta=add(g.anchor,pos,-1)
     local dist=W.len(delta)
     local catch=age-CAST-g.flight
-    if (not g.enemy and dist<((g.mount or g.pull) and 35 or 155)) or dist>(g.reach or M.cfg.PULL_RANGE)+180 then G.release(p,s) end
+    if dist>(g.reach or M.cfg.PULL_RANGE)+180 then G.release(p,s) end
     if not g.release and catch>=0 and (g.enemy or s.time>=g.traceAt) then
-        g.traceAt=s.time+0.075
+        g.traceAt=s.time+0.05
         local obstruction,_,blocker=trace(p,eye,g.anchor,g.enemy and g.enemy.actor)
-        if obstruction and not (g.mount and blocker and g.mount(blocker)) and W.len(add(obstruction,g.anchor,-1))>(g.enemy and 2 or 65) then G.release(p,s) end
+        local gap=obstruction and W.len(add(obstruction,g.anchor,-1)) or 0
+        -- Swinging under the beam you hang from puts its own edge across the line.
+        local own=blocker and W.valid(g.actor) and W.valid(blocker) and blocker.GetAddress and g.actor.GetAddress
+            and blocker:GetAddress()==g.actor:GetAddress() and gap<1100
+        if obstruction and not own and not (g.mount and blocker and g.mount(blocker)) and gap>(g.enemy and 2 or 65) then
+            g.blocked=g.blocked or s.time
+            if g.enemy or s.time-g.blocked>=G.cfg.GRACE then G.release(p,s) end
+        else g.blocked=nil end
     end
     local axis=W.unit(delta)
     local along=M.dot(vel,axis)
@@ -283,17 +479,20 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
     local side=M.dot(axis,right)
     g.side=blend(g.side,side,dt,16)
     g.bank=blend(g.bank,math.max(-1,math.min(1,lateral/1750)),dt,12)
-    -- Sight the anchor to shorten the line. Turning through the arc and
-    -- driving across it pay out the motor while the cable still takes load.
+    -- Look at the anchor and the line hauls you in. Look away along the arc and it
+    -- holds its length: you swing. Pull back while facing it to let line out.
     local sight=M.dot(aim,W.unit(add(g.anchor,eye,-1)))
-    local facing=clamp((sight-0.84)/0.15)
     local toward=M.dot(wish,W.unit(v(axis.X,axis.Y,0)))
-    local across=math.abs(wish.X*axis.Y-wish.Y*axis.X)/math.max(0.25,M.hlen(axis))
-    local tangent=W.len(add(vel,axis,-along))
-    local coast=clamp(tangent/1750)
-    local intent=clamp(0.78*facing+0.29*toward-0.62*across-0.32*coast+0.08)
-    if g.enemy then intent=1 end
-    g.reel=blend(g.reel or intent,intent,dt,10)
+    if sight>G.cfg.REEL_IN then g.hauling=true elseif sight<G.cfg.REEL_OUT
+        -- The hook drops out of view as you top the edge. Finish the climb.
+        and not (g.hauling and dist<700 and over(p,g,wish)) then g.hauling=false end
+    local pay=g.hauling and toward<-0.4 and not g.enemy and not g.pull
+    local intent=(g.enemy or (g.hauling and not pay)) and 1 or 0
+    if g.latched and g.mode and g.mode~=intent then W.sound(p,intent==1 and 1.5 or 1.15) end
+    g.mode=intent
+    g.reel=blend(g.reel or intent,intent,dt,intent==1 and 22 or 13)
+    if math.abs(g.reel-intent)<0.02 then g.reel=intent end
+    g.pay=blend(g.pay,pay and 1 or 0,dt,12)
     local swing=not g.enemy
     local bite=catch>=0 and math.exp(-catch*12) or 0
     local released=g.release and s.time-g.release
@@ -305,18 +504,33 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         -- The hand takes a stroke per length of line, slowing down with it.
         local rate=swing and (g.intake or 0) or math.max(0,along)
         g.stroke=g.stroke+math.min(dt,catch)*math.min(2.3,rate/1050)
+        -- Winch pawl: two clicks a stroke, higher the faster it winds.
+        local click=math.floor(g.stroke*2)
+        if click>(g.click or 0) then W.sound(p,1.75+math.min(0.5,rate/5000)) end
+        g.click=click
     end
     local fallback=add(add(add(eye,aim,48),right,-21),v(0,0,-15))
     local hand
+    local knife=s.flow and s.time<(s.flow.meleeAt or 0)
     if g.release and handedOff(s,g) then
         -- A dash, kick or vault took the arm mid-release: the line follows that hand.
         hand=A.hand(g.player) or fallback
     else
         hand=A.pose(g.player,phase,u,dt,{dir=delta,age=age,flight=g.flight,released=released,enemy=g.enemy,swing=swing,reel=g.reel,
-            tension=g.load,bank=g.bank,side=g.side,stroke=g.stroke}) or fallback
+            tension=g.load,bank=g.bank,side=g.side,stroke=g.stroke,knife=knife}) or fallback
     end
     if g.release then
-        if g.from and u<0.7 then
+        if g.snapped and g.from and u<0.7 then
+            -- Cut through: the near end whips back past you and up, slack behind it.
+            local f=u/0.7
+            local line=add(g.from,hand,-1)
+            local reach=math.min(W.len(line),700)*(1-f)^1.5
+            local side=(g.side or 0)<0 and 1 or -1
+            local tip=add(hand,W.unit(line),reach)
+            tip=add(tip,g.cross or right,side*260*math.sin(math.pi*math.min(1,f*1.15))*(1-0.4*f))
+            tip.Z=tip.Z+190*math.sin(math.pi*f)-120*f*f
+            cable(p,g,hand,tip,40*(1-f),right,5-f*16,120*(1-f),1)
+        elseif g.from and u<0.7 then
             local f=u/0.7
             local tip=add(g.from,add(hand,g.from,-1),f*f*(3-2*f))
             local bow=math.min(1,W.len(add(tip,hand,-1))/350)*math.sin(math.pi*f)
@@ -373,6 +587,8 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
         s.tug={start=s.time,side=side,strength=biteStrength}
         if s.time>=(s.catchAudio or 0) then
             W.fx(p,"land",0.86,0.16)
+            -- You hear it bite where it bites.
+            W.fxAt(p,"impactLarge",g.anchor,1.9,0.25,"hook_bite")
             s.catchAudio=s.time+0.45
         end
         if g.enemy then
@@ -419,7 +635,10 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
                     machine.stats.reelKicks=(machine.stats.reelKicks or 0)+1
                 end
                 local killed=W.valid(actor) and actor["Is Dead?"]==true
-                if killed and p.BP_PlayerTools and p.BP_PlayerTools["Current Player Health"]~=nil then
+                if killed and machine and machine.hunt then
+                    -- The Scrape: a kick kill gives 10, a cut 20, and nothing else heals.
+                    Threat.heal(p,machine,10)
+                elseif killed and p.BP_PlayerTools and p.BP_PlayerTools["Current Player Health"]~=nil then
                     p.BP_PlayerTools["Current Player Health"]=math.min(100,p.BP_PlayerTools["Current Player Health"]+15)
                     W.fx(p,"reward",1.38,0.52,"siphon_heal")
                 end
@@ -461,67 +680,46 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
             return
         end
     end
-    -- Integrate only time under tension. A short hard bite gives way to steady reel.
-    local load=catch-0.014
-    if load<=0 then return end
-    local step=math.min(dt,load)
-    local force=M.tension(load)-M.tension(load-step)
+    -- Only time after the hook has bitten counts, however long the frame.
+    local step=math.min(dt,catch)
+    if step<=0 then return end
     local nextV
-    local reach=math.min(dist,(g.reach or M.cfg.PULL_RANGE)-1)
-    -- Colossus casts outgrow the standard winch. Beyond its acceleration
-    -- range only the direction matters, so keep the force solver in range.
-    local colossus=s.course and s.course.machine and s.course.machine.zone
-    if colossus then
-        reach=math.min(reach,M.cfg.PULL_RANGE-1)
-    end
-    local hauled=M.pull(vel,M.scale(axis,reach),wish,force,not g.enemy)
     if g.enemy then
-        nextV=hauled
+        nextV=M.pull(vel,M.scale(axis,math.min(dist,(g.reach or M.cfg.PULL_RANGE)-1,M.cfg.PULL_RANGE-1)),wish,step*1.35,false)
+        g.force=clamp(0.23+W.len(add(nextV,vel,-1))/step/12500+math.max(0,along)/6300)
+        g.intake=math.max(0,along)
+        -- Keep a climbing chest line clear of stair lips without changing surface pulls.
+        if delta.Z>0 then
+            nextV.Z=math.max(nextV.Z,math.min(660,delta.Z*3,2200*delta.Z/dist+205))
+        end
     else
-        if not g.rope then
-            g.rope=dist
-            if ground then vel.Z=math.max(vel.Z,520*(1-g.reel)) end
-        end
-        -- Take up slack only under motor power. Never reset rope length on
-        -- a change of heading. The pendulum retains the transverse velocity.
-        local motor=g.reel*g.reel*(3-2*g.reel)
-        if g.mount then motor=motor*clamp((dist-190)/260) end
-        local slack=math.max(0,g.rope-dist)
-        -- Match a fast closing player without dragging a free swing.
-        -- The clutch winds up under power and disengages as the sight turns.
-        local spool=math.min(3000,math.max(1350,along)+slack*8)
-        local engage=clamp(load/0.095)
-        local reel=math.min(spool*motor*engage,math.max(0,g.rope-180)/step)
-        g.intake=reel
-        g.rope=g.rope-reel*step
-        -- A slack cable exerts no force until the winch takes it up.
-        -- In particular, never cap a free fall in the anchor's frame.
-        if g.rope>dist+W.len(vel)*step then
-            g.force=0
-            return
-        end
-        local arc,tension=M.pendulum(vel,delta,wish,step,g.rope,reel)
-        nextV=add(arc,add(hauled,arc,-1),motor)
-        g.force=tension*(1-motor)
-    end
-    local accel=W.len(add(nextV,vel,-1))/math.max(0.001,step)
-    g.force=clamp((g.enemy and 0 or g.force)+g.reel*(0.23+accel/12500+math.max(0,along)/6300))
-    -- Keep a climbing chest line clear of stair lips without changing surface pulls.
-    if g.enemy and delta.Z>0 then
-        nextV.Z=math.max(nextV.Z,math.min(660,delta.Z*3,2200*delta.Z/dist+205))
+        local rolling=machineRolling(s)
+        g.rope=g.rope or dist
+        -- Over the edge or onto the floor: hand the speed to the landing.
+        local lift=g.reel>0.5 and over(p,g,wish)
+        if g.reel>0.5 and not g.pull and not rolling and G.arrive(p,s,g,vel,delta,lift,baseVelocity) then return end
+        if g.reel<0.5 and not ground and s.time>=(g.floorAt or 0) then
+            g.floorAt=s.time+0.08
+            local under=add(pos,v(vel.X*0.25,vel.Y*0.25,0))
+            local floor=vel.Z<-60 and W.hit(p,under,add(under,v(0,0,-1600)))
+            -- Room for the capsule and a little air at the bottom of the arc.
+            g.low=floor and g.anchor.Z-floor.Z-175 or nil
+        elseif ground or g.reel>=0.5 then g.low=nil end
+        local hoist=g.low and g.low>500 and g.rope>g.low and vel.Z<0 and 1500 or nil
+        local spot=lift or g.reel>0.5 and not rolling and hang(p,g)
+        local target=spot and add(delta,spot) or delta
+        -- Steer by where you look, relative to the hook, not to that spot.
+        local lead=add(add(aim,W.unit(target)),axis,-1)
+        local exit=lift and 1400-750*clamp(W.unit(target).Z) or g.floor and not g.pull and not rolling and 1500 or nil
+        nextV,g.rope,g.force,g.taut=M.line(vel,target,{exit=exit,reel=g.reel,pay=g.pay,rope=spot and W.len(target) or g.rope,
+            rest=lift and 1 or spot and (g.floor and 360 or 22) or g.mount and G.cfg.REST_MOVING or G.cfg.REST,
+            aim=lift and W.unit(target) or spot and dist<700 and W.unit(target) or lead,wish=wish,toward=lift and 1 or clamp(toward),gravity=ground and 0 or G.cfg.GRAVITY,hoist=hoist},step)
+        g.intake=g.reel*math.max(0,M.dot(nextV,axis))
+        -- Walking on a loose line: leave the player alone.
+        if ground and not g.taut and g.reel<0.1 then return end
+        if spot then g.rope=dist end
     end
     if baseVelocity then
-        -- Holding forward straight down a sighted cable engages the
-        -- climbing brake. Looking or steering away keeps the free swing.
-        if colossus then
-            local brake=facing*clamp((toward-0.7)/0.28)
-            local tangent=add(nextV,axis,-M.dot(nextV,axis))
-            nextV=add(nextV,tangent,math.exp(-9*brake*step)-1)
-        end
-        -- Brake the winch before the hook passes the player's chest.
-        local closing=M.dot(nextV,axis)
-        local limit=math.max(0,dist-245)*4
-        if closing>limit then nextV=add(nextV,axis,limit-closing) end
         nextV=add(nextV,baseVelocity)
         local speed=W.len(nextV)
         if speed>3600 then nextV=M.scale(nextV,3600/speed) end
@@ -534,7 +732,9 @@ function G.tick(p,s,dt,eye,aim,right,pos,vel,wish,ground)
             nextV.Z=math.max(nextV.Z,delta.Z>-80 and 420 or 200)
         else
             p.CharacterMovement:SetMovementMode(3,0)
-            nextV.Z=math.max(nextV.Z,165+(s.flow and s.flow.rise or 0))
+            -- One clean lift off the floor, then skim it.
+            nextV.Z=math.max(nextV.Z,(g.lifted and 90 or 300)+(s.flow and s.flow.rise or 0))
+            g.lifted=true
         end
     end
     p.CharacterMovement.Velocity=nextV

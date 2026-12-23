@@ -29,7 +29,7 @@ local sys=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
 local BLACK={R=0,G=0,B=0,A=1}
 -- startup -> menu -> travel -> playing -> leaving -> menu
 local phase,generation,menuPawn,active,run="startup"
-local row,arenaRow,spillwayRow,dredgerRow,colossusRow,tourRow,installed,hooked,arena
+local row,arenaRow,spillwayRow,dredgerRow,colossusRow,tourRow,penitentRow,installed,hooked,arena
 local legacyDredger=false
 local function legacyDredgerEnabled()
     return legacyDredger or (os and os.getenv and os.getenv("MG_LEGACY_DREDGER")=="1")
@@ -118,6 +118,7 @@ local function click(ctx)
     local function selected(w) return w and w:IsValid() and w:GetAddress()==id end
     local layout
     if selected(colossusRow) then layout=require("colossus")
+    elseif selected(penitentRow) then layout=require("penitent_arena")
     elseif selected(tourRow) then layout=require("scrape_impervious")
     elseif selected(dredgerRow) then layout=require("dredger")
     elseif selected(spillwayRow) then layout=require("spillway")
@@ -152,6 +153,8 @@ local function menu(p)
     dredgerRow=legacyDredgerEnabled() and install(m,p,"The Dredger") or nil
     colossusRow=install(m,p,"The Scrape")
     tourRow=install(m,p,"The Scrape (Impervious)")
+    -- Its package is separate, so no package, no row.
+    penitentRow=require("penitent_arena").installed() and install(m,p,"The Penitent") or nil
 end
 
 local function hookPawn()

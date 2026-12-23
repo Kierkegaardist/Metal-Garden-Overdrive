@@ -4,20 +4,21 @@
 -- DirectionalLight, SkyLight, ExponentialHeightFog, BP_DistantStorm,
 -- BP_LightingStrikeArea, and preloaded/pinned boss music & storm cues.
 local W=require("world")
+local Tells=require("colossus_tells")
 local v,add=W.v,W.add
 
 local Atm={}
 
--- The light tells the fight. A gold break low on the horizon while the ship is
--- whole, dusk when it first bleeds, a green squall as it limps, near-black when
+-- The light tells the fight. A pale break low on the horizon while the ship is
+-- whole (gold belongs to an open heart), dusk when it first bleeds, a green squall as it limps, near-black when
 -- the Crown is open so its own lamps and fires carry the picture, embers as it
 -- falls and a clean gold morning over the wreck.
 --   d,h     fog density and falloff      col   fog body
 --   dc,de   glow around the sun, focus   sun,sc / sky,kc  intensity and tint
 Atm.PHASES={
     hunt={
-        d=0.029,h=0.175,col={0.060,0.084,0.108},dc={0.50,0.32,0.15},de=4,
-        sun=4.2,sc={1,0.80,0.58},sky=1.0,kc={0.66,0.85,1},
+        d=0.029,h=0.175,col={0.060,0.084,0.108},dc={0.40,0.33,0.26},de=4,
+        sun=4.2,sc={1,0.87,0.74},sky=1.0,kc={0.66,0.85,1},
         furnaceScale=1.00,stormVol=0.08,musicPart=1,lightningInterval=0,
     },
     dusk={
@@ -46,6 +47,16 @@ Atm.PHASES={
         furnaceScale=0.35,stormVol=0.10,musicPart=0,lightningInterval=0,
     },
 }
+-- The walk-round with no fight in it keeps its gold morning.
+Atm.TOUR={
+    d=0.029,h=0.175,col={0.060,0.084,0.108},dc={0.50,0.32,0.15},de=4,
+    sun=4.2,sc={1,0.80,0.58},sky=1.0,kc={0.66,0.85,1},
+    furnaceScale=1.00,stormVol=0.08,musicPart=1,lightningInterval=0,
+}
+-- While a heart is bare the bay holds its breath: these shares are taken off, fast in, slow out.
+Atm.HOLD={engines=0.50,storm=0.75,music=0.62,sun=0.25,sky=0.15,down=5,up=0.9}
+Atm.STILL=0.92        -- how much of the engines, the storm and the music a silence takes
+Atm.FALTER=0.25       -- what is left of the engines while the drive falters
 -- A strike lights the whole bay, not only the cloud it came from.
 local FLASH={0.17,0.21,0.27}
 
@@ -70,6 +81,14 @@ function Atm.targetPhase(m)
     if m.stage=="collapse" or (co and co.active) then return "collapse" end
     local dm=m.dismantle
     local broken=(dm and dm.broken) or 0
+    -- A heart cut out turns the weather like a broken system does.
+    -- Act 2 has the bell behind it, whether this run cut it or a checkpoint did.
+    local act=m.hunt and m.hunt.act or 1
+    local out=act>=2 and not m.hunt.all and 1 or 0
+    for _,o in ipairs(m.hunt and m.hunt.hearts or {}) do
+        if o.dead and o.kind~="tendon" and not (act>=2 and o.id=="bell") then out=out+1 end
+    end
+    broken=math.max(broken,out)
     local crown=dm and dm.crownExposed==true
     local mut=m.mutator or "none"
     if crown then return "tempest" end
@@ -79,6 +98,16 @@ function Atm.targetPhase(m)
     if broken>=2 then return "squall" end
     if broken==1 then return "dusk" end
     return "hunt"
+end
+
+-- A loop's loudness is sent only when it has moved enough to hear.
+local function loudness(a,name,comp,vol)
+    if not W.valid(comp) or not comp.SetVolumeMultiplier then return end
+    a.vol=a.vol or {}
+    local o=a.vol[name]
+    if o and o.comp==comp and math.abs(o.vol-vol)<=0.01*math.max(vol,o.vol)+1e-4 then return end
+    a.vol[name]={comp=comp,vol=vol}
+    pcall(comp.SetVolumeMultiplier,comp,vol)
 end
 
 local function captureWorld(a)
@@ -195,6 +224,9 @@ end
 function Atm.triggerLightning(p,m,pos)
     local a=m and m.atmosphere
     if not a then return false end
+    -- Never over a blow that is about to land, nor over a heart that has just opened. It waits.
+    if Tells.hush(m) then a.owed=true return false end
+    a.owed=nil
     a.flash=1.0
     a.lightningCount=(a.lightningCount or 0)+1
     if a.strikes and #a.strikes>0 then
@@ -237,6 +269,9 @@ function Atm.reset(m)
     a.flash=0
     a.pendingThunderAt=nil
     a.pendingThunderPos=nil
+    a.owed=nil
+    a.duck=0
+    a.vol=nil
     a.lightningCount=0
     a.nextLightning=(m.mutator=="tempest") and 5.0 or 16.0
     restoreWorld(a)
@@ -257,6 +292,7 @@ function Atm.clear(m)
         end
     end
     m.atmosphere=nil
+    W.duck=1
 end
 
 function Atm.tick(p,m,pos,dt)
@@ -265,7 +301,7 @@ function Atm.tick(p,m,pos,dt)
     captureWorld(a)
 
     local targetName=Atm.targetPhase(m)
-    local spec=Atm.PHASES[targetName] or Atm.PHASES.hunt
+    local spec=m.impervious and targetName=="hunt" and Atm.TOUR or Atm.PHASES[targetName] or Atm.PHASES.hunt
     if targetName~=a.phase then
         local prev=a.phase
         a.phase=targetName
@@ -291,7 +327,25 @@ function Atm.tick(p,m,pos,dt)
     local f=a.flash
     local flash=f*f*(0.55+0.45*math.cos((1-f)*24))
     a.flashNow=flash
-    local dim=a.dim or 1
+    local signal=m.signal
+    local hold=Atm.HOLD
+    local bare=signal and signal.openAge and 1 or 0
+    local duck=a.duck or 0
+    if duck~=bare then
+        duck=duck+(bare-duck)*(1-math.exp(-dt*(bare>duck and hold.down or hold.up)))
+        if math.abs(bare-duck)<0.004 then duck=bare end
+        a.duck=duck
+    end
+    -- With no drive heart the engines lose their breath along with the lamps (colossus_power.lua).
+    local engines=1-hold.engines*duck
+    if (m.breathed or 1)<1 then engines=engines*Atm.FALTER end
+    -- The turn into Act 3, and the end: silence.
+    local still=signal and signal.still or 0
+    if still>0 then engines=engines*(1-Atm.STILL*still) end
+    if W.duck~=engines then W.duck=engines end
+    -- Each beat of a toll pulls the daylight down with it.
+    local toll=signal and signal.sky or 1
+    local dim=(a.dim or 1)*toll
     -- The game runs a fixed exposure, so eyes adjust here: under the ship's own
     -- roofs the sky fills more, and the bay outside keeps its weather.
     local life=m.life
@@ -299,13 +353,13 @@ function Atm.tick(p,m,pos,dt)
     a.eye=(a.eye or 1)+(eye-(a.eye or 1))*(1-math.exp(-dt*1.1))
     if W.valid(a.sun) then
         pcall(function()
-            a.sun:SetIntensity(L.sun*dim+flash*2.4)
+            a.sun:SetIntensity(L.sun*dim*(1-hold.sun*duck)+flash*2.4)
             a.sun:SetLightColor(rgb(flash>0.2 and {0.8,0.9,1} or L.sc),true)
         end)
     end
     if W.valid(a.skyLight) then
         pcall(function()
-            a.skyLight:SetIntensity(L.sky*a.eye*dim+flash*2.0)
+            a.skyLight:SetIntensity(L.sky*a.eye*dim*(1-hold.sky*duck)+flash*2.0)
             a.skyLight:SetLightColor(rgb(L.kc))
         end)
     end
@@ -313,8 +367,8 @@ function Atm.tick(p,m,pos,dt)
         pcall(function()
             a.fog:SetFogDensity(L.d)
             a.fog:SetFogHeightFalloff(L.h)
-            a.fog:SetFogInscatteringColor(rgb({L.col[1]+FLASH[1]*flash,L.col[2]+FLASH[2]*flash,L.col[3]+FLASH[3]*flash}))
-            a.fog:SetDirectionalInscatteringColor(rgb(L.dc))
+            a.fog:SetFogInscatteringColor(rgb({L.col[1]*toll+FLASH[1]*flash,L.col[2]*toll+FLASH[2]*flash,L.col[3]*toll+FLASH[3]*flash}))
+            a.fog:SetDirectionalInscatteringColor(rgb({L.dc[1]*toll,L.dc[2]*toll,L.dc[3]*toll}))
             a.fog:SetDirectionalInscatteringExponent(L.de)
         end)
     end
@@ -328,11 +382,11 @@ function Atm.tick(p,m,pos,dt)
     end
 
     -- Periodic skybox lightning + delayed 3D thunder roll.
-    if spec.lightningInterval and spec.lightningInterval>0 and (m.time or 0)>=(a.nextLightning or 0) then
-        Atm.triggerLightning(p,m,pos)
+    local due=(spec.lightningInterval or 0)>0 and (m.time or 0)>=(a.nextLightning or 0)
+    if (a.owed or due) and Atm.triggerLightning(p,m,pos) and due then
         a.nextLightning=(m.time or 0)+spec.lightningInterval*(0.78+0.44*((a.lightningCount*37)%100)/100)
     end
-    if a.pendingThunderAt and (m.time or 0)>=a.pendingThunderAt then
+    if a.pendingThunderAt and (m.time or 0)>=a.pendingThunderAt and not Tells.hush(m) then
         a.pendingThunderAt=nil
         W.fxAt(p,"thunder",a.pendingThunderPos or pos,0.72+0.12*((a.lightningCount)%3),0.88,"col_storm_thunder",1.2)
     end
@@ -341,9 +395,7 @@ function Atm.tick(p,m,pos,dt)
     if spec.stormVol>0.12 then
         if not W.valid(a.stormComp) and W.spawnLoop then
             a.stormComp=W.spawnLoop(p,"storm",spec.stormVol,1.0)
-        elseif W.valid(a.stormComp) and a.stormComp.SetVolumeMultiplier then
-            pcall(a.stormComp.SetVolumeMultiplier,a.stormComp,spec.stormVol)
-        end
+        else loudness(a,"storm",a.stormComp,spec.stormVol*(1-hold.storm*duck)*(1-Atm.STILL*still)) end
     elseif W.valid(a.stormComp) then
         stopComp(a.stormComp)
         a.stormComp=nil
@@ -361,6 +413,7 @@ function Atm.tick(p,m,pos,dt)
             a.musicComp=W.spawnLoop(p,"musicPart2",0.32,1.0)
         end
     end
+    if a.musicComp then loudness(a,"music",a.musicComp,(wantPart==2 and 0.32 or 0.26)*(1-hold.music*duck)*(1-Atm.STILL*still)) end
 end
 
 return Atm

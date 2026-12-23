@@ -1,3 +1,12 @@
+# Next version (not released yet)
+
+- **The grapple was rebuilt.** The hook lands in about half the time and pulls at once. Look at it to be hauled in, look away to swing, pull back to let line out. It feels the same at 30, 60 and 144 FPS.
+- **It helps where you'd expect.** Near misses catch, early presses count, the crosshair turns amber when something is in reach, and a miss makes its own sound.
+- **It puts you where you aimed.** Walls hold you, floors land you, and edges just above the hook carry you over the top. Jump springs you off the line.
+- **The Scrape stopped flickering.** Overlapping walls and floors no longer fight each other, concrete no longer glitters as you move, stretched decks and wall tops have proper surfaces, and lamp panels look like lit glass.
+
+---
+
 # Metal Garden Overdrive — v0.7.1 Release Notes
 
 Three fixes. Everything else is v0.7.0.

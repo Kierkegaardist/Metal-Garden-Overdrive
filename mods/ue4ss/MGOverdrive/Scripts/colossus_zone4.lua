@@ -70,7 +70,7 @@ function Z.build(m,p,keep,fixed)
             local up=(i%2==1) and 1 or -1          -- +1 rises toward +y
             local x=(i%2==1) and xo or xi
             local mid=(lo+hi)/2-(T/2)*math.cos(math.rad(theta))
-            route.flights[i]=put(v(x,0,mid),v(flightLen,w,T),"grate",
+            route.flights[i]=put(v(x,0,mid),v(flightLen,w-4,T),"grate",
                 "z4_flight"..i..suffix,{Yaw=90,Pitch=up*theta,Roll=0})
         end
         -- Flying bridge from the top pad over the rib arch onto the belfry.
@@ -78,7 +78,8 @@ function Z.build(m,p,keep,fixed)
         local edge=s==1 and (S.x+S.sx/2-50) or (S.x-S.sx/2+50)
         local bx,blen=(inner+edge)/2,math.abs(inner-edge)
         local by=-Z.PAD_Y
-        route.bridge=put(v(bx,by,sTop-T/2),v(blen,600,T),"deck","z4_bridge"..suffix)
+        -- A hair lower and thinner than the slabs it runs into: shared planes flicker.
+        route.bridge=put(v(bx,by,sTop-T/2),v(blen,600,T-3),"deck","z4_bridge"..suffix)
         -- Rails stop short of the pad so the top flight lands unobstructed.
         local rx,rlen=(s*3000+edge)/2,math.abs(s*3000-edge)
         for _,k in ipairs({-1,1}) do

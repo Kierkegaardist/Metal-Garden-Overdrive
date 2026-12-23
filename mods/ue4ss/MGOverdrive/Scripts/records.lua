@@ -8,6 +8,13 @@ local THRESHOLDS={
     Stack={S=38,A=55,B=80},
     Pit={S=65,A=95,B=135},
     Breakwater={S=110,A=155,B=210},
+    -- The Hunt, act 1 alone: one leg, one window and two good passes is about a minute.
+    ["Colossus Act 1"]={S=75,A=130,B=210,sDmg=80},
+    -- Act 2, deaths included: two doors, two hearts.
+    ["Colossus Act 2"]={S=100,A=170,B=280,sDmg=80},
+    -- Act 3: two blind spells and the climb to the heart between them.
+    ["Colossus Act 3"]={S=90,A=150,B=240,sDmg=80},
+    ["The Penitent"]={S=130,A=200,B=300},
     ["Colossus:standard"]={S=165,A=240,B=330,sDmg=60},
     ["Colossus:fortified"]={S=200,A=285,B=380,sDmg=80},
     ["Colossus:overclocked"]={S=155,A=225,B=310,sDmg=70},

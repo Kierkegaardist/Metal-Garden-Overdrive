@@ -57,6 +57,72 @@ local function asset(path,load)
     cache[path]=a
     return a
 end
+-- Unreal's own default objects live as long as the game does, so look each up once.
+local lookup,engine
+local function default(name)
+    if lookup~=StaticFindObject then lookup,engine=StaticFindObject,{} end
+    local o=engine[name]
+    if o then return o end
+    o=StaticFindObject("/Script/Engine.Default__"..name)
+    if o and (not o.IsValid or o:IsValid()) then engine[name]=o end
+    return o
+end
+-- Moving parts every frame. Any engine setter that can report a hit costs 40-60 us
+-- to call from Lua, even for a part that stays put. Writing the relative transform and
+-- letting SetAbsolute refresh the component is the same non-teleport move (same pose
+-- for everything attached, same collision) for 10-25 us. See lab:perfglide.
+local slots=setmetatable({},{__mode="k"})
+local function glide(c,pos,rot)
+    if pos then c.RelativeLocation=pos end
+    if rot then c.RelativeRotation=rot end
+    c:SetAbsolute(false,false,false)
+end
+-- World pose of a loose actor. A teleport always takes the engine's own road, and
+-- anything attached to a parent does too.
+function W.place(a,pos,rot,teleport)
+    if not W.valid(a) then return end
+    if teleport then slots[a]=nil
+    else
+        local s=slots[a]
+        if not s then
+            local c=a.RootComponent
+            s={c=c}
+            s.loose=W.valid(c) and c.SetAbsolute~=nil and not W.valid(c.AttachParent)
+            slots[a]=s
+        end
+        if s.loose then return glide(s.c,pos,rot) end
+    end
+    if a.K2_SetActorLocationAndRotation then a:K2_SetActorLocationAndRotation(pos,rot,false,{},teleport==true) end
+end
+-- Pose of an attached mesh in its parent's frame. pos or rot may be nil to leave it.
+-- A pose that has not visibly changed since the last one sent is not sent again.
+local function near(a,b,x,y,z,by)
+    return a and math.abs(a[x]-b[x])<by and math.abs(a[y]-b[y])<by and math.abs(a[z]-b[z])<by
+end
+function W.pose(a,pos,rot,force)
+    if not W.valid(a) then return end
+    local s=slots[a]
+    if not s then
+        local c=a.StaticMeshComponent
+        s={c=c,quick=W.valid(c) and c.SetAbsolute~=nil}
+        slots[a]=s
+    end
+    local c=s.c
+    if s.quick then
+        if not force and (not pos or near(s.pos,pos,"X","Y","Z",.02)) and (not rot or near(s.rot,rot,"Pitch","Yaw","Roll",.002)) then return end
+        if pos then s.pos=W.copy(pos) end
+        if rot then s.rot={Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll} end
+        return glide(c,pos,rot)
+    end
+    if not c then return end
+    if pos and c.K2_SetRelativeLocation then c:K2_SetRelativeLocation(pos,false,{},true) end
+    if rot and c.K2_SetRelativeRotation then c:K2_SetRelativeRotation(rot,false,{},true) end
+end
+-- A light under a parent, in its frame.
+function W.poseLight(c,pos)
+    if c.SetAbsolute then return glide(c,pos) end
+    c:K2_SetRelativeLocation(pos,false,{},true)
+end
 local materials={amber="Emissive_Orange",white="Emissive_White",iron="MetalRusted_02",
     deck="Metal_Floor_01",brace="MetalSupport"}
 local industrial={concrete="ConcreteBuilding_04",cement="Cement_71",cementDark="Cement_127",
@@ -176,11 +242,17 @@ local colossalWide={
     distantCannon=true,distantImpact=true,stoneShake=true,machineFar=true,
     heavyDoor=true,metalScreech=true,alarm=true,
 }
+-- The ship's own noise: engines, steel and weather. It steps back while a heart is open, so
+-- the beat carries. Warnings, blows and guns are never in here.
+local bed={thunder=true,storm=true,machineFar=true,stoneShake=true,creak=true,creak2=true,creak3=true,
+    metalScreech=true,gear=true,hoist=true,foghorn=true,foghorn2=true,horn=true,
+    distantImpact=true}
+W.duck=1
 local audio="/Game/CustomContent/Assets/Audio/"
 -- Movement, grapple and nearby attackers share cues. Mix identical events once.
 local last={}
 local function soundPath(key) return sounds[key] or heavySounds[key] end
-function W.resetAudio() last={} end
+function W.resetAudio() last={} W.duck=1 end
 -- Preserve 3D directionality across the 200+ m Breakwater bay without stock
 -- enemy attenuation cutting off distant colossal foghorns, bells, or footfalls.
 function W.spatializeColossal(playerPos,soundPos,volume,wide)
@@ -222,10 +294,13 @@ function W.fx(p,key,pitch,volume,channel,cooldown)
     last[id]=now
     local cue=asset(audio..path)
     if W.valid(cue) then
-        StaticFindObject("/Script/Engine.Default__GameplayStatics"):PlaySound2D(p,cue,volume,pitch,0,nil,nil,false)
+        if W.duck<1 and bed[key] then volume=(volume or 0.7)*W.duck end
+        default("GameplayStatics"):PlaySound2D(p,cue,volume,pitch,0,nil,nil,false)
     end
 end
-function W.fxAt(p,key,pos,pitch,volume,channel,cooldown)
+-- far=true carries any cue across the bay like the horns. far="tell" does the same and is never
+-- turned down: that is for warnings and hearts.
+function W.fxAt(p,key,pos,pitch,volume,channel,cooldown,far)
     local path=soundPath(key)
     if not path then return end
     local id=channel or key
@@ -235,11 +310,12 @@ function W.fxAt(p,key,pos,pitch,volume,channel,cooldown)
     last[id]=now
     local cue=asset(audio..path)
     if not W.valid(cue) then return end
-    local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
-    local wide=colossalWide[key]==true
+    local gs=default("GameplayStatics")
+    local wide=colossalWide[key]==true or far~=nil and far~=false
     local att=wide and asset(attenuation) or asset(wideAttenuation)
     if not W.valid(att) then att=wide and asset(wideAttenuation) or asset(attenuation) end
     local playPos,playVol=pos,volume or 0.7
+    if W.duck<1 and far~="tell" and bed[key] then playVol=playVol*W.duck end
     if wide and pos and p and p.K2_GetActorLocation then
         local okLoc,pLoc=pcall(p.K2_GetActorLocation,p)
         if okLoc and pLoc then
@@ -326,7 +402,7 @@ function W.vfx(p,key,pos,scale,rot)
     local particle=asset(path)
     if not W.valid(particle) then return end
     local sc=scale or 1
-    local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
+    local gs=default("GameplayStatics")
     if not gs or not gs.SpawnEmitterAtLocation then return end
     local ok,comp=pcall(gs.SpawnEmitterAtLocation,gs,p,particle,pos,rot or {},v(sc,sc,sc),true,0,true)
     if ok then return owner and W.overWater(comp) or comp end
@@ -337,7 +413,7 @@ function W.loopVfx(p,key,pos,scale,rot)
     local particle=asset(path)
     if not W.valid(particle) then return end
     local sc=scale or 1
-    local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
+    local gs=default("GameplayStatics")
     if not gs or not gs.SpawnEmitterAtLocation then return end
     local ok,comp=pcall(gs.SpawnEmitterAtLocation,gs,p,particle,pos,rot or {},v(sc,sc,sc),false,0,true)
     if ok then return owner and W.overWater(comp) or comp end
@@ -350,13 +426,13 @@ end
 function W.charge(p)
     local cue=asset(audio..sounds.charge)
     if W.valid(cue) then
-        return StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSound2D(p,cue,0.06,0.65,0,nil,false,true)
+        return default("GameplayStatics"):SpawnSound2D(p,cue,0.06,0.65,0,nil,false,true)
     end
 end
 function W.wind(p)
     local cue=asset(audio..sounds.wind)
     if W.valid(cue) then
-        return StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSound2D(p,cue,0.12,1.3,0,nil,false,true)
+        return default("GameplayStatics"):SpawnSound2D(p,cue,0.12,1.3,0,nil,false,true)
     end
 end
 function W.spawnLoop(p,key,volume,pitch)
@@ -364,7 +440,7 @@ function W.spawnLoop(p,key,volume,pitch)
     if not path then return nil end
     local cue=asset(audio..path)
     if not W.valid(cue) then return nil end
-    local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
+    local gs=default("GameplayStatics")
     if not gs or not gs.SpawnSound2D then return nil end
     local ok,comp=pcall(gs.SpawnSound2D,gs,p,cue,volume or 0.28,pitch or 1.0,0,nil,false,true)
     if ok and W.valid(comp) then return comp end
@@ -375,7 +451,7 @@ function W.dust(p,s,pos,power)
     local particle=asset(dust)
     if not floor or not W.valid(particle) then return end
     if W.valid(s.dust) then s.dust:K2_DestroyComponent(s.dust) end
-    s.dust=StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnEmitterAtLocation(
+    s.dust=default("GameplayStatics"):SpawnEmitterAtLocation(
         p,particle,floor,{},v(power,power,power),true,0,true)
     s.dustEnd=s.time+0.38
 end
@@ -409,6 +485,48 @@ function W.prepare(s,course)
         if course then s.ready=true end
     end)
 end
+-- A lit slot of our own on somebody's mesh. The stock ember is far too bright, so the colour is
+-- set through its tint. Returns the material, or nil when the kit has none.
+function W.glow(comp,slot,r,g,b)
+    local base=asset("/Game/CustomContent/Assets/MaterialInstances/MI_"..materials.amber)
+    if not W.valid(base) or not comp.CreateDynamicMaterialInstance then return end
+    local mid=comp:CreateDynamicMaterialInstance(slot,base,FName("None"))
+    if not W.valid(mid) or not mid.SetVectorParameterValue then return end
+    W.tint(mid,r,g,b)
+    return mid
+end
+function W.tint(mid,r,g,b)
+    if W.valid(mid) then mid:SetVectorParameterValue(FName("Color Tint"),{R=r,G=g,B=b,A=1}) end
+end
+-- The game's renderer pays for every lamp on every pixel it reaches, at four samples each. Two
+-- dozen of them overlap under the keel, and that corner took 60 ms and more a frame. So near the
+-- eye only the few that matter most burn. Lamps built dark (flashes, warnings) are never touched.
+local steady={}
+W.LAMPS_NEAR=8
+function W.budgetLamps(pos,now)
+    if not pos or now<(steady.at or 0) and now>=(steady.last or 0) then return end
+    steady.at,steady.last=now+.2,now
+    local near=steady.near or {} steady.near=near
+    local n=0
+    for i=#steady,1,-1 do
+        local l=steady[i]
+        if not W.valid(l.c) then table.remove(steady,i)
+        else
+            local at=l.c:K2_GetComponentLocation()
+            local d=math.sqrt((at.X-pos.X)^2+(at.Y-pos.Y)^2+(at.Z-pos.Z)^2)
+            -- What is burning keeps its place a little longer, so none flickers at the edge.
+            l.key=(d/l.radius)*(l.off and 1.15 or 1)
+            if d<l.radius+4500 then n=n+1 near[n]=l
+            elseif l.off then l.off=nil l.c:SetVisibility(true,false) end
+        end
+    end
+    for i=n+1,#near do near[i]=nil end
+    table.sort(near,function(a,b) return a.key<b.key end)
+    for i,l in ipairs(near) do
+        local off=i>W.LAMPS_NEAR
+        if off~=(l.off==true) then l.off=off or nil l.c:SetVisibility(not off,false) end
+    end
+end
 function W.lamp(p,pos,warm,radius,intensity)
     local b=p:GetWorld():SpawnActor(StaticFindObject("/Script/Engine.PointLight"),pos,{})
     local c=b.PointLightComponent
@@ -419,6 +537,7 @@ function W.lamp(p,pos,warm,radius,intensity)
         or (warm and {R=1,G=0.46,B=0.16,A=1} or {R=0.48,G=0.78,B=1,A=1})
     c:SetLightColor(color,false)
     c:SetIntensity(intensity or 90000)
+    if (intensity or 90000)>0 and c.SetVisibility then steady[#steady+1]={c=c,radius=radius or 2550} end
     return b
 end
 function W.spot(p,pos,rot,color,radius,intensity,outer,inner)
@@ -489,12 +608,12 @@ function W.line(p,s,a,b,width,mat)
     local mid=W.add(a,d,0.5)
     if not W.valid(s.rope) then s.rope=W.box(p,mid,v(1,1,1),mat or "amber",false) end
     local rot={Yaw=math.deg(math.atan(d.Y,d.X)),Pitch=math.deg(math.atan(d.Z,math.sqrt(d.X^2+d.Y^2))),Roll=0}
-    s.rope:K2_SetActorLocationAndRotation(mid,rot,false,{},true)
+    W.place(s.rope,mid,rot)
     s.rope:SetActorScale3D(v(W.len(d)/100,width/100,width/100))
 end
 function W.hit(p,a,b,ignore,ignoredActors)
     local hit={}
-    local sys=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    local sys=default("KismetSystemLibrary")
     if sys:LineTraceSingle(p,a,b,0,false,ignoredActors or (ignore and {p,ignore} or {p}),0,hit,true,{},{},0) then
         local component=hit.Component and hit.Component:get()
         return W.copy(hit.ImpactPoint),W.copy(hit.ImpactNormal),W.valid(component) and component:GetOwner() or nil,component
@@ -504,7 +623,7 @@ function W.sound(p,pitch,boost)
     local cue=asset("/Game/CustomContent/Assets/Audio/"..(boost and
         "PlayerControllerSounds/AdditionalJumps_Cue" or "EnvironmentSounds/Implant_click_Cue"))
     if W.valid(cue) then
-        StaticFindObject("/Script/Engine.Default__GameplayStatics"):PlaySound2D(p,cue,boost and 0.28 or 0.14,pitch,0,nil,nil,false)
+        default("GameplayStatics"):PlaySound2D(p,cue,boost and 0.28 or 0.14,pitch,0,nil,nil,false)
     end
 end
 return W

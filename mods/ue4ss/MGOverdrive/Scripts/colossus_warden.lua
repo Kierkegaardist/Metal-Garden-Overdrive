@@ -666,7 +666,7 @@ function Warden.tick(p,m,pos,dt)
     if not w.spawned and not w.defeated then
         local dm=m.dismantle
         local broken=(dm and dm.broken) or 0
-        local wantSpawn=(m.mutator=="titan" and (m.time or 0)>=1.2) or (broken>=2)
+        local wantSpawn=require("colossus_hunt").has(m,"warden") and ((m.mutator=="titan" and (m.time or 0)>=1.2) or broken>=2)
         if wantSpawn then
             Warden.spawn(p,m)
         end

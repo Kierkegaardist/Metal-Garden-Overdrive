@@ -2,8 +2,14 @@
 -- and reload animation remain authoritative for both conventional weapons.
 local W=require("world")
 local M=require("motion")
+local L=require("colossus_loco")
 local v,add=W.v,W.add
 local A={}
+-- Knee locks are shot from a swing, 30 to 60 m out, and the spent round is only seen a
+-- frame after the trigger. That is about a degree of drift at 30 FPS. The revolver forgives
+-- this much past the lock's own edge, on knee locks only, and only when it hit nothing better.
+A.KNEE_AIM=1.5
+A.KNEE_HALF={X=260,Y=120,Z=260}
 local mag=" Current Amount of Bullets in Magazine"
 local reserve=" Current Total Ammo Count"
 local delay="Is Sniper in Recoil Delay?"
@@ -143,11 +149,50 @@ local function headshot(a,origin,dir)
     return along>0 and W.len(add(d,dir,-along))<=19
 end
 
+-- The direction that meets a living knee lock, if the shot passes within KNEE_AIM of one in
+-- plain view. nil leaves the shot alone.
+function A.knee(p,machine,eye,dir,range,resolve)
+    local legs=machine and machine.legActors
+    if not legs or not machine.isTarget then return end
+    local best,close=nil,math.cos(math.rad(A.KNEE_AIM))
+    for _,leg in pairs(legs) do
+        local a=leg.knee and leg.knee.actor
+        if W.valid(a) and machine:isTarget(a) then
+            local at=W.copy(a:K2_GetActorLocation())
+            local rel=add(at,eye,-1)
+            local along=M.dot(rel,dir)
+            -- Cheap test first: nowhere near the line of fire.
+            if along>0 and along<range+400 and W.len(add(rel,dir,-along))<400+along*0.03 then
+                local r=a.K2_GetActorRotation and a:K2_GetActorRotation() or {}
+                local rot={Pitch=r.Pitch or 0,Yaw=r.Yaw or 0,Roll=r.Roll or 0}
+                local q=L.worldToLocal(add(eye,dir,along),at,rot)
+                for axis,half in pairs(A.KNEE_HALF) do q[axis]=math.max(-half+15,math.min(half-15,q[axis])) end
+                local to=add(L.localToWorld(q,at,rot),eye,-1)
+                local n=W.len(to)
+                local c=n>0 and n<=range and M.dot(to,dir)/n or -1
+                if c>close then best,close={dir=v(to.X/n,to.Y/n,to.Z/n),actor=a},c end
+            end
+        end
+    end
+    if not best then return end
+    local function struck(d)
+        local point,_,actor=W.hit(p,eye,add(eye,d,range))
+        if point and W.valid(actor) and machine.resolve then actor=machine:resolve(actor,point) end
+        return actor
+    end
+    -- A true shot is never bent, nor is one at the crew or any other part that counts.
+    local first=struck(dir)
+    if W.valid(first) and (machine:isTarget(first) or resolve(first)) then return end
+    local there=struck(best.dir)
+    if W.valid(there) and there:GetAddress()==best.actor:GetAddress() then return best.dir end
+end
+
 local function shoot(p,s,resolve,charge,overcharged)
     local eye,dir=sight(p)
     local coil=charge~=nil
     local range=coil and 2400+13600*charge or 9500
     if s.machine and s.machine.reach then range=s.machine:reach(eye,dir,range) end
+    if not coil then dir=A.knee(p,s.machine,eye,dir,range,resolve) or dir end
     local limit=coil and 1+math.floor(5*charge) or 1
     local finish=add(eye,dir,range)
     local ignore={p}

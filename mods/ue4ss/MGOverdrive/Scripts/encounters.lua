@@ -290,7 +290,10 @@ function E.tick(p,dt)
                 e.diedAt=st.time
                 st.kills=st.kills+1
                 if st.arena and st.arena.crewKill then st.arena.crewKill(p,st,e,pos) end
-                if st.arena then Pit.kill(p,st,e,pos) end
+                -- On The Scrape a kill by itself heals nothing: only cuts and kick kills do.
+                local hunted=st.crew and st.crew.machine and st.crew.machine.hunt
+                if hunted then W.destroy(e.rope) e.rope=nil
+                elseif st.arena then Pit.kill(p,st,e,pos) end
                 if not st.arena then pcall(W.sound,p,0.75,true) end
             else
                 local ok,ep=pcall(function() return W.copy(e.actor:K2_GetActorLocation()) end)

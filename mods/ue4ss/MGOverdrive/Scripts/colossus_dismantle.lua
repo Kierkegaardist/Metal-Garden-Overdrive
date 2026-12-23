@@ -11,6 +11,10 @@ local D={}
 D.ACTOR_BUDGET=26
 D.RIP_TIME=0.65
 
+-- While the hunt is on, the four systems, their covers, pins and lamps are scenery. Nothing
+-- opens them, nothing breaks them and they do not ask to be shot (hq/plans/the-hunt.md, 5).
+local function scenery(m) return m.hunt~=nil and not m.hunt.all end
+
 local function hide(a,flag)
     if W.valid(a) and a.SetActorHiddenInGame then a:SetActorHiddenInGame(flag) end
 end
@@ -81,8 +85,26 @@ function D.build(m,p,fixed)
         return a
     end
 
+    -- Cooling and Drive are the two ribs of Act 2 (colossus_ribs.lua hangs them in the hull sides). Same
+    -- actors, same count: a heart for the drum, a knee lock for the pin, a torn rib for the cradle.
+    -- Tracking is the heart of Act 3 (colossus_sight.lua hangs it on the rear tower), without a latch.
+    local function part(key,off,size,mat,role,yaw)
+        local rot={Pitch=0,Yaw=yaw,Roll=0}
+        local hp,hr=m:getHullFrame()
+        local boxes=m.proxyCount or 0
+        local a=count(m.spawnPart(key,m:getDeckPoint(off),L.composeRot(hr,rot),size,mat,true))
+        m:attachToHull(a,off,rot)
+        m:registerActor(a,role,true,off,rot)
+        return a,(m.proxyCount or 0)==boxes
+    end
     for _,spec in ipairs(SYSTEM_SPECS) do
-        local core=count(fixed(spec.off,spec.coreSize,"oxide","sys_"..spec.id))
+        local rib=spec.protect=="pin"
+        local gold=rib or spec.id=="tracking"
+        local yaw=spec.off.Y<0 and 90 or -90
+        local real={}
+        local core
+        if gold then core,real.core=part("heart",spec.off,spec.coreSize,"oxide","sys_"..spec.id,yaw)
+        else core=count(fixed(spec.off,spec.coreSize,"oxide","sys_"..spec.id)) end
         local coreInfo=m.tracked[core:GetAddress()]
         coreInfo.hp=spec.hp
         coreInfo.maxHp=spec.hp
@@ -97,22 +119,24 @@ function D.build(m,p,fixed)
 
         local pin,pinInfo=nil,nil
         if spec.pinOff then
-            pin=count(fixed(spec.pinOff,spec.pinSize,"yellow","pin_"..spec.id))
+            pin,real.pin=part("legLock",spec.pinOff,spec.pinSize,"yellow","pin_"..spec.id,0)
             pinInfo=m.tracked[pin:GetAddress()]
             pinInfo.hp=spec.pinHp or 40
             pinInfo.maxHp=pinInfo.hp
             pinInfo.kind="sys_pin"
         end
 
-        local beacon
+        local beacon,frame
         if m.frameKit then
             local hp,hr=m:getHullFrame()
             local rot={Yaw=spec.off.Y<0 and 90 or -90,Pitch=0,Roll=0}
-            local frame=count(m.spawnPart("frame",m:getDeckPoint(spec.off),L.composeRot(hr,rot),nil,"iron"))
+            local boxes=m.proxyCount or 0
+            frame=count(m.spawnPart(gold and "ribframe" or "frame",m:getDeckPoint(spec.off),L.composeRot(hr,rot),nil,"iron"))
+            real.frame=(m.proxyCount or 0)==boxes
             m:attachToHull(frame,spec.off,rot)
             m:registerActor(frame,"frame_"..spec.id,true,spec.off,rot)
-            frame:SetActorScale3D(v(math.abs(spec.coverOff.Y-spec.off.Y)/230,spec.coverSize.X/380,
-                (spec.off.Z-(spec.pinOff and 350 or 800))/260))
+            if not gold then frame:SetActorScale3D(v(math.abs(spec.coverOff.Y-spec.off.Y)/230,spec.coverSize.X/380,
+                (spec.off.Z-(spec.pinOff and 350 or 800))/260)) end
         else
             beacon=count(fixed(add(spec.off,v(0,0,260)),v(120,120,120),"beacon"))
         end
@@ -123,6 +147,7 @@ function D.build(m,p,fixed)
             cover=cover,coverInfo=coverInfo,coverOpen=false,ripProgress=0,
             pin=pin,pinInfo=pinInfo,pinSnapped=false,
             beacon=beacon,
+            frame=frame,real=real,       -- real: which of them are the cooked parts, not stand-in boxes
             hp=spec.hp,maxHp=spec.hp,destroyed=false,
             vfxAt=0,
         }
@@ -233,7 +258,7 @@ local function actuate(m,sys)
 end
 
 function D.openCover(p,m,sys,source)
-    if not sys or sys.coverOpen then return false end
+    if not sys or sys.coverOpen or scenery(m) then return false end
     sys.coverOpen=true
     sys.ripProgress=D.RIP_TIME
     if sys.coverInfo then
@@ -272,7 +297,7 @@ end
 
 function D.exposeCrown(p,m)
     local dm=m.dismantle
-    if not dm or dm.crownExposed then return false end
+    if not dm or dm.crownExposed or scenery(m) then return false end
     dm.crownExposed=true
     for _,sh in ipairs(dm.shutters) do
         sh.open=true
@@ -305,7 +330,7 @@ local SYSTEM_EFFECTS={
 
 function D.destroySystem(p,m,sys,source)
     local dm=m.dismantle
-    if not dm or not sys or sys.destroyed then return false end
+    if not dm or not sys or sys.destroyed or scenery(m) then return false end
     sys.destroyed=true
     sys.hp=0
     if sys.coreInfo then
@@ -345,7 +370,7 @@ end
 
 function D.hit(p,m,part,damage,weapon,point,charge)
     local dm=m.dismantle
-    if not dm or not part then return false end
+    if not dm or not part or scenery(m) then return false end
     local coilPiercing=weapon=="coil" and (charge or 0)>=0.45
     local mult=coilPiercing and 1.35 or 1.0
 
@@ -475,8 +500,9 @@ local function ripPulse(p,m,info,wp,progress,targetTime,label)
 end
 
 -- Returns a grapple pull callback for rippable system armor covers, fuel canisters, boiler valves & leg locks.
+-- In the hunt only the canisters are left: a knee is broken with guns, under fire.
 function D.pullCallback(m,info)
-    if not info then return nil end
+    if not info or scenery(m) and info.kind~="ordnance" then return nil end
     if info.kind=="sys_cover" and info.rippable and info.obj and not info.obj.coverOpen then
         local sys=info.obj
         return function(p,dt,load,reel)
@@ -540,6 +566,11 @@ end
 function D.tick(m,p,dt)
     local dm=m.dismantle
     if not dm or dt<=0 then return end
+    local quiet=scenery(m)
+    if quiet~=(dm.quiet or false) then
+        dm.quiet=quiet
+        for _,sys in ipairs(dm.systems) do hide(sys.beacon,quiet or sys.destroyed) end
+    end
     for _,sys in ipairs(dm.systems) do
         actuate(m,sys)
         if sys.destroyed then
@@ -549,7 +580,7 @@ function D.tick(m,p,dt)
                 if not m.life or #m.life.wounds==0 then W.vfx(p,"smoke",add(wp,v(0,0,80)),2.0) end
                 W.vfx(p,"sparks",add(wp,v(0,0,40)),1.2)
             end
-        elseif m.stage=="hunt" and m.time>=(sys.flareAt or 0) then
+        elseif not quiet and m.stage=="hunt" and m.time>=(sys.flareAt or 0) then
             -- Diegetic spark beacon on intact fortress systems so players can spot them in fog!
             sys.flareAt=m.time+(sys.coverOpen and 1.15 or 2.2)
             local off=sys.coverOpen and sys.off or (sys.spec.pinOff or sys.spec.coverOff)
@@ -599,7 +630,7 @@ function D.reset(m)
             hide(sys.pin,false)
             enableCol(sys.pin,true)
         end
-        hide(sys.beacon,false)
+        hide(sys.beacon,scenery(m))
         enableCol(sys.beacon,true)
     end
     for _,sh in ipairs(dm.shutters) do

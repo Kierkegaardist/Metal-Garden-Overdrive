@@ -31,6 +31,22 @@ local function offset(s,c,d)
     c:K2_SetRelativeLocation(written,false,{},false)
     table.insert(s.offsets,{c=c,base=base,written=written})
 end
+-- The view widens for a moment. The camera manager's own override carries it, so the
+-- game's zoom and sprint keep running underneath and nothing has to be put back.
+local function zoom(p,s,degrees)
+    local pc,camera=p.Controller,p["Current Camera Ref"]
+    if degrees<0.05 or not pc or not pc.FOV or not W.valid(camera) then return B.unzoom(s) end
+    local native=camera.FieldOfView
+    if type(native)~="number" or native<=0 then return B.unzoom(s) end
+    -- Only decoration: if the engine ever refuses the call, go without.
+    if B.noZoom then return end
+    s.zoomed=pc
+    if not pcall(pc.FOV,pc,math.min(150,native*(1+degrees/90))) then B.noZoom=true end
+end
+function B.unzoom(s)
+    if s.zoomed and W.valid(s.zoomed) then pcall(s.zoomed.FOV,s.zoomed,0) end
+    s.zoomed=nil
+end
 function B.stop(s)
     if W.valid(s.wind) then s.wind:Stop() end
     s.wind=nil
@@ -45,8 +61,15 @@ function B.reset(s)
     if W.valid(s.dust) then s.dust:K2_DestroyComponent(s.dust) end
     s.dust=nil
     s.body,s.ramAt,s.ramSide=nil,nil,nil
+    s.slash,s.tumble=nil,nil
+    s.blow,s.reel,s.lifeSeen=nil,nil,nil
+    B.sheathe(s)
+    if s.armOwner then A.drop(s.armOwner) end
+    B.unzoom(s)
 end
 function B.endGesture(s)
+    -- The press ends every gesture but this one: the hand with the blade goes straight into its swing.
+    if s.gesture and A.wielding(s.gesture.p) then return end
     if s.gesture then A.reset(s.gesture.p) s.gesture=nil end
 end
 local function gesture(p,s,phase,info)
@@ -66,15 +89,145 @@ function B.dash(p,s,delta,forward,right,ground)
     s.lag=add(v(-dot(delta,right)/580,dot(delta,forward)/520,-0.6),s.lag or v(0,0,0),0.4)
     W.fx(p,ground and "skim" or "air",ground and 1.15 or 1.42,0.42)
 end
+-- A cut went home. k 0..1 is how good it was, side and up say where the heart went by.
+function B.cut(p,s,k,side,up,died)
+    s.slash={at=s.time,k=k,side=side<0 and -1 or 1,up=up<0 and -1 or 1,died=died}
+end
+-- The blade ------------------------------------------------------------------
+-- The left hand brings up a long knife as you close on an open heart (arm.lua has the hand and
+-- the steel). Its edge heats, a hum climbs with it, and both jump at the moment a press would
+-- land (s.blade, cut.lua). It touches nothing: guns, reloads and the hook never hear of it.
+B.BLADE={
+    dim=2.0,near=4,ready=9,pulse=16,time=.16,   -- the edge far off, close, when a cut would land, and as that begins
+    hum={volume={.03,.20},pitch={.42,.86}},
+}
+local K=B.BLADE
+function B.sheathe(s)
+    local o=s.bladeOut
+    s.bladeOut=nil
+    if not o then return end
+    A.sheathe(o.p)
+    if W.valid(o.hum) then o.hum:Stop() end
+end
+-- The press. With the long blade up, the swing is ours; without it the stock stab plays as before.
+-- The engine hands us a new wrapper for the player each frame, so the arm knows him by the one we keep.
+function B.swing(p,s) return A.swing(s.armOwner or p) end
+function B.blade(p,s,m,dt)
+    local b=s.blade
+    if not b then return B.sheathe(s) end
+    local o=s.bladeOut
+    if not o then o={p=s.armOwner or p,volume=0,pitch=0,humAt=0} s.bladeOut=o end
+    local u=b.pulse and math.max(0,1-(s.time-b.pulse)/K.time) or 0
+    if b.pulse and b.pulse~=o.rung then
+        o.rung=b.pulse
+        W.fx(p,"ring",2.1,.30,"blade_ready",.1)
+    end
+    A.wield(o.p,(b.land and K.ready or K.dim+(K.near-K.dim)*b.near)+K.pulse*u*u)
+    local h=K.hum
+    if not W.valid(o.hum) and s.time>=o.humAt then
+        o.hum=W.spawnLoop and W.spawnLoop(p,"charge",h.volume[1],h.pitch[1]) or nil
+        o.humAt,o.volume,o.pitch=s.time+.45,0,0
+    end
+    if W.valid(o.hum) then
+        local volume=h.volume[1]+(h.volume[2]-h.volume[1])*b.near^1.5+.10*u
+        local pitch=h.pitch[1]+(h.pitch[2]-h.pitch[1])*b.near+(b.land and .12 or 0)
+        if math.abs(volume-o.volume)>.004 then o.volume=volume o.hum:SetVolumeMultiplier(volume) end
+        if math.abs(pitch-o.pitch)>.008 then o.pitch=pitch o.hum:SetPitchMultiplier(pitch) end
+    end
+end
+
+-- Being hit -------------------------------------------------------------------
+-- The eye is shoved away from where it came from and the head goes over the same way: a shell
+-- on your left throws you right. 33 of your health is a truck, 14 is a fist. The sound sits on
+-- that side too. s.blow={source,damage,kind} comes from Threat.hit; if it does not, the health
+-- that is gone and the way the ship threw you say nearly as much.
+B.REEL={push=26,roll=11,wide=9,time=.52,full=33}
+local function struck(p,s)
+    local tools=p.BP_PlayerTools
+    local now=tools and tools["Current Player Health"]
+    local blow,lost=s.blow,(s.lifeSeen or now or 0)-(now or 0)
+    s.blow,s.lifeSeen=nil,now
+    if not blow then
+        if lost<8 or not (s.course and s.course.machine) then return end
+        blow={damage=lost}
+    end
+    local power=math.max(.25,math.min(1.15,(blow.damage or lost)/B.REEL.full))
+    local pos=W.copy(p:K2_GetActorLocation())
+    local away
+    if blow.source then away=add(pos,blow.source,-1) end
+    if not away or W.len(away)<30 then away=W.copy(p.CharacterMovement.Velocity) end
+    away=W.unit(away)
+    s.reel={at=s.time,power=power,away=away}
+    local from=add(pos,away,-700)
+    W.fxAt(p,"impactLarge",from,1.25-.55*power,.45+.55*power,"player_hit",.1)
+    W.fxAt(p,"mechDamage",from,1.35-.5*power,.35+.5*power,"player_hit_crack",.1)
+    W.fx(p,"land",.95-.4*power,.3+.6*power,"player_hit_body",.1)
+    if power>.8 then W.fxAt(p,"blast",from,.6,.8,"player_hit_heavy",.1) end
+end
+
+-- How hard the view is thrown by the cut (1 at once, over within half a second) and by
+-- being knocked off (a roll one way, back past level, and still). Roll and travel of the
+-- eye only: aim and steering stay the player's own.
+local TUMBLE=0.62
+local function thrown(p,s,view)
+    local roll,x,y,z,wide=0,0,0,0,0
+    local c=s.slash
+    if c then
+        local u=(s.time-c.at)/(0.26+0.24*c.k)
+        if u>=1 then s.slash=nil
+        else
+            local k=(0.6+0.4*math.min(1,u/0.08))*(1-u)^2.2*c.k
+            local back=math.sin(math.pi*u)*(1-u)*c.k        -- a small swing past level
+            roll=c.side*(13*k-5*back)
+            x,y,z=5*k,c.side*4*k,(c.up<0 and -9 or -6)*k+2.5*back
+            wide=(c.died and 16 or 13)*k
+        end
+    end
+    local t=s.tumble
+    if t then
+        local u=(s.time-t.start)/TUMBLE
+        if u>=1 then s.tumble=nil
+        else
+            if not t.side then
+                local vel,yaw=p.CharacterMovement.Velocity,math.rad(view.Yaw)
+                t.side=vel.Y*math.cos(yaw)-vel.X*math.sin(yaw)<0 and -1 or 1
+            end
+            local k=(1-u)^2*(t.power or 1)
+            roll=roll+13*t.side*math.sin(2*math.pi*u)*k
+            x,z=x-6*k*math.sin(math.pi*u),z-7*k*math.sin(2*math.pi*u)
+        end
+    end
+    local h=s.reel
+    if h then
+        local u=(s.time-h.at)/(B.REEL.time*(.6+.4*h.power))
+        if u>=1 then s.reel=nil
+        else
+            -- All of it on the first frame, then back, a little past level, and still.
+            local k=((1-u)^2.4-.22*math.sin(math.pi*u)*(1-u))*h.power
+            local yaw=math.rad(view.Yaw)
+            local a=h.away
+            local fwd,right=a.X*math.cos(yaw)+a.Y*math.sin(yaw),a.Y*math.cos(yaw)-a.X*math.sin(yaw)
+            x,y,z=x+B.REEL.push*fwd*k,y+B.REEL.push*right*k,z+B.REEL.push*(.7*a.Z-.12)*k
+            roll=roll+B.REEL.roll*right*k
+            wide=math.max(wide,B.REEL.wide*k)
+        end
+    end
+    return roll,v(x,y,z),wide
+end
 -- Pose after moving the camera. Grapple owns its release blend, too.
 local function animate(p,s,dt,grounded,speed,side)
     if s.grip and not s.grip.release then return end
+    if A.swinging(s.armOwner or p) then
+        if not s.gesture then gesture(p,s,"ready") end
+        A.pose(s.gesture.p,"ready",1,dt,s.gesture.info)
+        return
+    end
     if s.flow and s.time<(s.flow.meleeAt or 0) then
         B.endGesture(s)
         return
     end
     local vz=p.CharacterMovement.Velocity.Z
-    local phase=s.glide and grounded and "slide" or not grounded and s.flow and s.flow.airStart and "carve"
+    local phase=s.glide and grounded and "slide" or s.blade and "ready" or not grounded and s.flow and s.flow.airStart and "carve"
         or not grounded and vz < -640 and "fall"
     local g=s.gesture
     -- Give the burst its contact beat before handing off to sustained motion.
@@ -88,6 +241,7 @@ local function animate(p,s,dt,grounded,speed,side)
     if phase then
         if not g or g.phase~=phase then gesture(p,s,phase) end
         g=s.gesture
+        g.info.near=s.blade and s.blade.near or 0
         g.info.speed,g.info.steer=speed,side/math.max(speed,1)
         g.info.drop=math.min(1,math.max(0,-vz/1700))
         g.info.distance=(g.info.distance or 0)+speed*dt
@@ -227,6 +381,7 @@ end
 
 function B.tick(p,s,dt)
     restore(s)
+    struck(p,s)
     if s.dust and s.time>=s.dustEnd then
         if W.valid(s.dust) then s.dust:K2_DestroyComponent(s.dust) end
         s.dust=nil
@@ -289,6 +444,7 @@ function B.tick(p,s,dt)
     local camera=p["Current Camera Ref"]
     local side=0
     local shoulder,lean,eye=v(0,0,0),0,0
+    local hurl,jolt=0,v(0,0,0)
     if W.valid(camera) then
         local view=p.Controller.PlayerCameraManager:GetCameraRotation()
         local yaw=math.rad(view.Yaw)
@@ -298,9 +454,14 @@ function B.tick(p,s,dt)
         local roll=(math.max(-4,math.min(4,side/870+arc))-4.2*s.low-3*hit+0.63*sway+lean)*ads
         roll=math.max(-10,math.min(10,roll))
         s.bank=(s.bank or 0)+(roll-(s.bank or 0))*blend
-        if math.abs(s.bank)>0.025 then
+        local wide
+        hurl,jolt,wide=thrown(p,s,view)
+        zoom(p,s,wide*(ads<1 and 0.25 or 1))
+        -- Past the smoothing: a blow lands on one frame.
+        local bank=s.bank+hurl*(ads<1 and 0.35 or 1)
+        if math.abs(bank)>0.025 then
             local r=camera.RelativeRotation
-            local written=r.Roll+s.bank
+            local written=r.Roll+bank
             s.bankWrite={camera=camera,base=r.Roll,written=written}
             camera:K2_SetRelativeRotation({Pitch=r.Pitch,Yaw=r.Yaw,Roll=written},false,{},false)
         end
@@ -316,7 +477,10 @@ function B.tick(p,s,dt)
     offset(s,p["Current Player Mesh Ref"],v(d.X*ads,d.Y*ads,d.Z*ads-s.drop))
     local head=v(-3.4*thrust+5*hit-4.5*snap,0.42*sway+4*s.low+1.8*line*load,
         0.62*step-0.85*dip-1.6*snap+eye-0.68*shoulder.Z)
-    offset(s,camera,v(head.X*ads,head.Y*ads,head.Z*ads))
+    head=add(head,jolt)
+    -- A blow is felt through the sights too.
+    local through=s.reel and math.max(ads,.5) or ads
+    offset(s,camera,v(head.X*through,head.Y*through,head.Z*through))
     animate(p,s,dt,grounded,speed,side)
     s.lag=add(v(0,0,0),lag,math.exp(-dt*17))
     s.dip=dip*math.exp(-dt*20)

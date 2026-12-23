@@ -1076,34 +1076,44 @@ do
     check("colossus baseRise reports vertical vel on hull",type(cm:baseRise(cm.hullRoot,Col.origin))=="number")
     check("colossus toggleKneel toggles target",cm:toggleKneel()==1 and cm:toggleKneel()==0)
     local first,other=cm.legActors[1],cm.legActors[2]
-    local mount=cm:mount(first.ankle.actor,nil,first.ankle.actor.pos)
+    -- The Hunt: one lock a leg, at the knee. Ankles are armour.
+    local mount=cm:mount(first.knee.actor,nil,first.knee.actor.pos)
     check("armour stops coil",not cm:hit(p,cm.hullRoot,270,"coil",nil,nil,1))
-    cm:hit(p,first.ankle.actor,50,"revolver")
-    check("partial crust",first.ankle.hp==50 and cm:isTarget(first.ankle.actor))
-    cm:hit(p,first.ankle.actor,50,"revolver")
-    check("broken cap detaches grapple",mount()==nil and not cm:isTarget(first.ankle.actor)
-        and first.ankle.actor.hidden and not first.ankle.actor.enabled and first.ankle.shell[1].hidden)
+    local kneeHp=first.knee.maxHp
+    cm:hit(p,first.ankle.actor,5000,"revolver")
+    check("ankles are armour",first.ankle.hp==first.ankle.maxHp and not cm:isTarget(first.ankle.actor) and cm.loco.kneelTarget==0)
+    -- A lock only takes fire while it is open, which the swing of its leg decides.
+    for i=1,2 do cm.knees[i].hold,cm.knees[i].shut=5,false end
     check("charged coil pierces",cm:hit(p,other.knee.actor,180,"coil",nil,nil,0.65))
-    check("separate legs cannot kneel",cm.loco.kneelTarget==0)
-    cm:hit(p,first.knee.actor,110,"shotgun")
-    check("paired break starts kneel",cm.loco.kneelTarget==1 and cm.boardTime==20)
-    for i=1,120 do cm:tick(p,Col.origin,0.05,false,nil) end
-    check("full kneel",cm.loco.kneel==1)
-    cm:hit(p,first.knee.actor,110,"shotgun")
-    check("spent caps cannot refresh window",cm.boardTime<15)
-    for i=1,400 do cm:tick(p,Col.origin,0.05,false,nil) end
-    check("stride resumes",cm.loco.kneel==0 and not cm.boardTime)
+    cm:hit(p,first.knee.actor,kneeHp/2,"revolver")
+    check("a knee takes damage",first.knee.hp==kneeHp/2 and cm:isTarget(first.knee.actor))
+    cm:hit(p,first.knee.actor,kneeHp/2,"revolver")
+    check("a knee is worth several shots",kneeHp>=300)
+    check("broken knee detaches grapple",mount()==nil and not cm:isTarget(first.knee.actor)
+        and first.knee.actor.hidden and not first.knee.actor.enabled and first.knee.shell[1].hidden)
+    check("a broken lock leaves a tendon to cut",cm.loco.kneelTarget==0 and cm.knees[1].tendon~=nil)
+    require("colossus_hunt").cut(p,cm,cm.knees[1].tendon,1500)
+    check("one knee drops the ship",cm.loco.kneelTarget==1 and cm.loco.legs[1].lame==true and cm.stats.legsCrippled==1)
+    for i=1,34 do cm:tick(p,Col.origin,0.05,false,nil) end
+    check("it crashes, it does not lower itself",cm.loco.kneel==1)
+    Loco.stand(cm.loco)
+    for i=1,100 do cm:tick(p,Col.origin,0.05,false,nil) end
+    check("stride resumes",cm.loco.kneel==0)
     local oldGen=cm.generation
     F.reset(p,colStage,false)
     check("colossus reset increments generation & zeroes dist",cm.generation>oldGen and cm.loco.dist==0)
-    check("reset rebuilds caps",first.knee.hp==100 and first.knee.actor.enabled and not first.knee.shell[1].hidden)
+    check("reset heals the legs",not cm.loco.legs[1].lame)
+    check("reset rebuilds caps",first.knee.hp==kneeHp and first.knee.actor.enabled and not first.knee.shell[1].hidden)
+
+    -- From here on single attacks and parts are checked on their own, whatever act they belong to.
+    cm.hunt.all=true
 
     -- 7. M5 Colossus Hazards, Friendly-Fire, Cargo Drop, Hull Plating, Garrisons & Defenders
     do
         local Hz=require("colossus_hazards")
         local CCrew=require("colossus_crew")
-        check("m5 hazards built (2 cranes, 2 searchlights, 2 purges, 2 cargos, 2 plates)",
-            cm.hazards and #cm.hazards.cranes==2 and #cm.hazards.searchlights==2
+        check("m5 hazards built (2 cranes, 2 deck guns, 2 purges, 2 cargos, 2 plates)",
+            cm.hazards and #cm.hazards.cranes==2 and #cm.hazards.guns==2
             and #cm.hazards.purges==2 and #cm.hazards.cargos==2 and #cm.hazards.plates==2)
         check("m5 garrisons built (2 fore/aft)",cm.garrisons and #cm.garrisons==2)
 
@@ -1129,9 +1139,8 @@ do
         local m5Tools={["Current Player Health"]=100,["Max Player Health"]=100}
         local m5Move={Velocity=W.v(0,0,0),SetMovementMode=function(self,mode) self.mode=mode end}
         local m5Player={BP_PlayerTools=m5Tools,CharacterMovement=m5Move}
-        Hz.onFootfall(m5Player,cm,footWp,W.add(footWp,W.v(500,0,60)),{dip=0})
-        check("m5 footfall shockwave damages & launches player",
-            m5Tools["Current Player Health"]<100 and m5Move.Velocity.Z>400,m5Tools["Current Player Health"])
+        Hz.onFootfall(m5Player,cm,footWp)
+        check("m5 footfall leaves the player to the Stomp",m5Tools["Current Player Health"]==100)
         check("m5 footfall shockwave friendly-fire kills defender",
             fakeEnemy.actor["Is Dead?"]==true and cm.stats.friendlyKills>=1,cm.stats.friendlyKills)
 
@@ -1267,13 +1276,11 @@ do
         local pg=cm.hazards.purges[1]
         do
             pg.age=7.6
-            local sl=cm.hazards.searchlights[1]
+            cm.boss.bellAge=30   -- long enough aboard for the bell to want you off
             local warned,fired,flak,overlap=false,false,false,false
             for frame=1,380 do
                 yardPos=cm:getDeckPoint(pg.off)
-                sl.los=true
-                sl.target=W.copy(yardPos)
-                sl.checkAt=cm.time+99
+                cm.lantern.phase,cm.lantern.seen="hold",cm.time
                 cm:tick(m5Player,yardPos,0.05,true,nil)
                 local n=(cm.boss.bellPhase=="windup" or cm.boss.bellBlastAge) and 1 or 0
                 for _,c in ipairs(cm.hazards.cranes) do
@@ -1291,7 +1298,7 @@ do
             end
             check("yard attacks never overlap",not overlap)
             check("m5 steam purge telegraphs then fires",fired)
-            check("m5 searchlight locks and spawns flak",flak)
+            check("m5 the lamp holds and the guns fire",flak)
         end
         check("m5 flak airburst detonates cleanly",#cm.hazards.flaks==0,#cm.hazards.flaks)
 
@@ -1374,14 +1381,12 @@ do
         -- 1. Grapple-rip a leg crust cap -> stagger + cover-rip credit.
         local flAnkle=cm.legActors[1].ankle
         cm:hit(m5Player,flAnkle.actor,10,"shotgun")
-        check("lock wound primes defensive vent",cm.legVent and cm.legVent.legIndex==1)
         local _,_,legPull=cm:mount(flAnkle.actor,nil,flAnkle.actor:K2_GetActorLocation())
         check("m6 leg ankle cap exposes grapple pull callback",type(legPull)=="function")
         local rippedLeg=false
         for _=1,12 do if legPull(m5Player,0.08,0.5,1) then rippedLeg=true break end end
         check("m6 grapple-ripping leg cap shatters it and staggers Colossus",
             rippedLeg and flAnkle.hp==0 and (cm.loco.staggerT or 0)>0 and (cm.stats.coversRipped or 0)>=1)
-        check("ripping lock interrupts its vent",not cm.legVent)
 
         -- 2. Grapple-rip Tracking Observatory cover & destroy core (disables fore searchlight + lists hull).
         local sysTrack=dm.byId.tracking
@@ -1449,7 +1454,7 @@ do
         local rep=Collapse.printReport(cm)
         check("m7 telemetry report includes config, systems, exit & actor/mover counts",
             rep:find("config=standard",1,true)~=nil and rep:find("exit=viaduct",1,true)~=nil
-            and rep:find("movers=28",1,true)~=nil,rep)
+            and rep:find("movers=26",1,true)~=nil,rep)
 
         -- Clean F8 reset restores all M6/M7 state, sheared pieces, debris & beacons.
         F.reset(p,colStage,false)
@@ -1624,15 +1629,13 @@ do
                 Lantern.inside(from,at,900,{X=5000,Y=440,Z=5000}) and not Lantern.inside(from,at,900,{X=5000,Y=460,Z=5000}))
             check("lantern: nothing behind the lamp or under the ground is lit",
                 not Lantern.inside(from,at,900,{X=-500,Y=0,Z=10500}) and not Lantern.inside(from,at,900,{X=12000,Y=0,Z=-2000}))
-            check("lantern: every bottle lands inside the light",.46*Lantern.POOL+Lantern.BLAST<=Lantern.POOL*1.05)
-            check("lantern: a player in the middle can run out before the first lands",
-                (Lantern.FLIGHT+Lantern.GAP)*1100>Lantern.POOL)
+            check("lantern: it looks at most six times a second",Lantern.LOOK>=1/6)
             local la=cm.lantern
             if la then
                 la.info=la.info or {hp=0}
-                la.phase="hold" la.claimed=true
+                la.phase="hold"
                 Lantern.cancel(cm)
-                check("lantern: an interruption sends it back on patrol and frees the turn",la.phase=="sweep" and not la.claimed and la.rest>0)
+                check("lantern: an interruption sends it back on patrol and frees the turn",la.phase=="sweep" and not Lantern.holds(cm) and la.rest>0)
                 la.hp=20
                 Lantern.hit(m5Player,cm,25,"revolver",{X=0,Y=0,Z=0},0)
                 check("lantern: a broken lens is dark",la.phase=="dark" and la.hp==0)
@@ -1722,9 +1725,9 @@ do
             F.reset(p,colStage,false)
         end)()
         local hudHunt,barHunt=HUD.format(mockState)
-        check("m8 HUD formats Colossus hunt state with variant, systems, legs & boss bar",
-            hudHunt:find("THE SCRAPE [STD]",1,true)~=nil and hudHunt:find("SYS 0/4",1,true)~=nil
-            and barHunt~=nil and barHunt>0.99,hudHunt)
+        check("m8 HUD is one quiet line on the Scrape, with no codes and no bar",
+            hudHunt:find("THE SCRAPE",1,true)~=nil and not hudHunt:find("SYS",1,true) and not hudHunt:find("LEGS",1,true)
+            and not hudHunt:find("\n",1,true) and barHunt==nil,hudHunt)
         local hudStack,barStack=HUD.format({time=28.4,course={runTime=28.4,index=4,layout={checkpoints={1,2,3,4,5,6,7}}}})
         check("m8 HUD formats The Stack with timer & checkpoint progress",
             hudStack:find("THE STACK",1,true)~=nil and hudStack:find("CP 4/7",1,true)~=nil and barStack==nil,hudStack)
@@ -1833,11 +1836,8 @@ do
             Warden.tick(m5Player,probe,target,.05)
             check("both broken racks leave the gun online",fired==2 and bullets==1)
         end
-        check("m9 HUD displays active mutator badge, Iron Warden HP & tactical callout banner",
-            (function()
-                local h=HUD.format(mockState)
-                return h:find("STD+TITAN",1,true)~=nil and h:find("WARDEN 100%",1,true)~=nil and h:find("MUTATOR: TITAN",1,true)~=nil
-            end)(),HUD.format(mockState))
+        check("m9 HUD names a new mutator",
+            HUD.format(mockState):find("MUTATOR: TITAN",1,true)~=nil,HUD.format(mockState))
         do
             local director=require("colossus_boss")
             local target=cm:getDeckPoint(W.v(3600,1000,360))
@@ -1992,9 +1992,9 @@ do
         F.reset(p,colStage,false)
         -- Non-lethal leg lock hit produces live target readout & arms defensive leg steam blowout
         local leg1Ankle=cm.legActors[1].ankle
-        cm:hit(m5Player,leg1Ankle.actor,50,"revolver")
-        check("gameplay leg lock partial hit sets live HP target readout & arms defensive steam vent",
-            cm.targetText~=nil and cm.targetText:find("50%%",1,false)~=nil and cm.legVent~=nil,cm.targetText)
+        cm:hit(m5Player,leg1Ankle.actor,leg1Ankle.maxHp/2,"revolver")
+        check("gameplay leg lock partial hit sets live HP target readout",
+            cm.targetText~=nil and cm.targetText:find("50%%",1,false)~=nil,cm.targetText)
         -- Armored hull ricochet sets helpful guidance hint without returning pierce
         local armorHit=cm:hit(m5Player,cm.hullRoot,50,"revolver",cm:getDeckPoint(W.v(0,0,0)))
         check("gameplay armored hull hit gives ricochet hint cleanly",
@@ -2079,13 +2079,11 @@ do
         check("crown settles after direct hit",not cm.zone4.coreRock)
         -- Phase-aware HUD shows live objective guidance for Crown Exposed & Dorsal Systems
         local hudCrown=HUD.format({time=cm.time,course=colStage})
-        check("gameplay HUD displays Crown Summit objective & bell hint when exposed",
-            hudCrown:find("DESTROY CROWN CORE",1,true)~=nil and hudCrown:find("BELL",1,true)~=nil,hudCrown)
+        check("gameplay HUD stays one line with the Crown open",not hudCrown:find("\n",1,true) and not hudCrown:find("CROWN %d"),hudCrown)
         F.reset(p,colStage,false)
         cm.lastPlayerPos=cm:getDeckPoint(W.v(3800,1100,355))
         local hudDorsal=HUD.format({time=cm.time,course=colStage})
-        check("gameplay HUD displays nearest dorsal system, action & distance on hull",
-            hudDorsal:find("OBJ:",1,true)~=nil and hudDorsal:find("m ",1,true)~=nil,hudDorsal)
+        check("gameplay HUD no longer sends you to the old systems",not hudDorsal:find("OBJ:",1,true),hudDorsal)
 
         -- 6. Living Boss Director: Bow Eye, Great Bell Toll (airborne dodge -> Overdrive), Stern Jetwash & Diegetic Visual Tells
         local Boss=require("colossus_boss")
@@ -2191,8 +2189,9 @@ do
             step(bowFront,16)
             step(deck,1)
             check("boarding breaks eye lock",b.eyePhase=="idle" and not b.eyeTarget)
+            b.bellAge=30
             step(deck,20)
-            check("first boarding prompts toll",b.bellPhase=="windup")
+            check("staying aboard brings the toll",b.bellPhase=="windup")
             b.bellAge=2.35
             cm.dismantle.broken=1
             step(deck,1)
@@ -2200,20 +2199,19 @@ do
             step(deck,20)
             check("bell answers sabotage after stagger",b.bellPhase=="windup")
             F.reset(p,colStage,false)
-            local sl=cm.hazards.searchlights[1]
-            sl.los,sl.checkAt,sl.flakAt,sl.target=true,cm.time+5,0,W.copy(deck)
+            local la,hz=cm.lantern,cm.hazards
+            la.phase,la.seen,hz.spotted,hz.flakAt="hold",cm.time,true,0
             cm:tick(m5Player,deck,0.05,true,nil)
-            check("single flak fuse armed",#cm.hazards.flaks==1)
-            check("flak shell belongs to its light",cm.hazards.flaks[1].light==sl)
-            local pinned=W.copy(cm.hazards.flaks[1].target)
-            sl.los,sl.checkAt=true,cm.time+5
-            for _=1,10 do cm:tick(m5Player,W.add(deck,W.v(1500,0,0)),0.05,true,nil) end
-            check("light stays where the shell will land",W.len(W.add(sl.target,pinned,-1))<60,W.len(W.add(sl.target,pinned,-1)))
+            check("one shell, one warning",#hz.flaks==1 and hz.flaks[1].tell.kind=="flak")
+            local tell=hz.flaks[1].tell
+            local pinned=W.copy(hz.flaks[1].at)
+            for _=1,10 do la.phase,la.seen="hold",cm.time cm:tick(m5Player,W.add(deck,W.v(1500,0,0)),0.05,true,nil) end
+            check("a shell in the air keeps its mark",#hz.flaks==1 and W.len(W.add(hz.flaks[1].at,pinned,-1))<1)
             m5Tools["Current Player Health"]=100
-            cm.hazards.flaks[1].age=1.14
+            hz.flaks[1].age=1.14
             cm.dismantle.broken=1
             cm:tick(m5Player,deck,0.05,true,nil)
-            check("sabotage cancels flak before impact",#cm.hazards.flaks==0 and not b.threat and b.recoverUntil>cm.time and m5Tools["Current Player Health"]==100)
+            check("sabotage cancels flak and its warning before impact",tell.over and #cm.hazards.flaks==0 and not b.threat and b.recoverUntil>cm.time and m5Tools["Current Player Health"]==100)
             F.reset(p,colStage,false)
         end
         cm.boss.eyeAge=12.0
@@ -2223,7 +2221,7 @@ do
             cm.boss.eyePhase=="charge" and cm.boss.eyeTarget~=nil and cm.boss.eyeSpot~=nil,cm.boss.eyePhase)
         local hudEye=HUD.format({time=cm.time,course=colStage})
         check("boss HUD surfaces urgent Bow Eye telegraph alert",
-            hudEye:find("BOW EYE CHARGING",1,true)~=nil,hudEye)
+            hudEye:find("BOW EYE",1,true)~=nil,hudEye)
         cm:hit(m5Player,cm.boss.eyeActor,200,"coil",nil,nil,0.9)
         check("boss shattering Bow Eye blinds fore beam, clears the line & updates stat",
             cm.boss.eyeBlinded and cm.stats.bowEyeBlinded==true and not cm.boss.eyePath and #cm.boss.eyeScar==0)
@@ -2237,7 +2235,7 @@ do
             cm.boss.bellPhase=="windup" and #cm.boss.bellSeams==8 and #cm.boss.bellLips==8,cm.boss.bellPhase)
         local hudBell=HUD.format({time=cm.time,course=colStage})
         check("boss HUD surfaces urgent Great Bell airborne warning",
-            hudBell:find("KEEL BELL TOLL",1,true)~=nil,hudBell)
+            hudBell:find("LET GO",1,true)~=nil,hudBell)
         -- Advance past 2.4s windup while AIRBORNE (ground=false) -> clean dodge + Overdrive!
         local foot=cm.boss.bellFoot
         cm:tick(m5Player,W.add(onDeckPos,W.v(0,0,500)),0.1,false,nil)
@@ -2286,12 +2284,12 @@ do
             for _=1,240 do b.eyeAge=0 run(water,true,1) end
             check("an Eye that never fires gives the bow back",not B.eyeTurn(cm))
             fresh()
-            local sl=cm.hazards.searchlights[1]
             run(water,true,30)
             check("Eye owns its first charge",b.threat and b.threat.kind=="eye")
-            sl.los,sl.checkAt=true,cm.time+99
+            cm.lantern.phase,cm.hazards.spotted,cm.hazards.flakAt="hold",true,0
             require("colossus_hazards").tick(cm,m5Player,water,0.05,nil)
-            check("searchlights stand down for the Eye",not sl.los and not sl.spotted)
+            check("the guns stand down for the Eye",#cm.hazards.flaks==0)
+            cm.lantern.phase="sweep"
             local ended
             for i=1,200 do
                 run(W.add(water,W.v(1500,0,0)),true,1)
@@ -2358,29 +2356,31 @@ do
                 run(deck,true,1,0.01)
                 local n=0
                 while b.bellPhase=="windup" and n<300 do n=n+1 run(deck,groundAt(b.bellAge+0.01),1,0.01) end
+                run(deck,groundAt(B.TOLL),1,0.01)
+                while b.due do run(deck,groundAt(B.TOLL),1,0.01) end   -- the grace after the beat
                 return 100-m5Tools["Current Player Health"],cm.stats.bellDodges or 0
             end
             local hurt,dodge=toll(function() return true end)
             check("struck hatches lie flat while they settle",#b.bellLips==8 and b.bellPhase=="idle" and b.bellBlastAge~=nil and B.toll(0).lift==0)
-            check("the strike blacks the lamps out",B.sag(cm)<.1)
+            check("the strike blacks the lamps out",B.sag({boss={bellBlastAge=.05}})<.1 and B.sag(cm)>.1)
             run(deck,true,60,0.01)
             check("hatches gone and lamps back inside half a second",#b.bellLips==0 and #b.bellSeams==0 and not b.bellBlastAge and B.sag(cm)==1)
             local function low(age) return B.sag({boss={bellPhase="windup",bellAge=age}}) end
             check("each hammer blow drags the lamps lower",low(0)>low(.8) and low(.8)>low(1.6) and low(1.6)>.1 and low(.79)>.9 and low(2.39)>.85)
-            check("standing through the strike hurts once",hurt==20 and dodge==0,hurt)
+            check("standing through the strike hurts once",hurt==B.TOLL_DAMAGE and dodge==0,hurt)
             hurt,dodge=toll(function(t) return t<2.39 end)
             check("a jump one frame early is a dodge",hurt==0 and dodge==1)
             hurt,dodge=toll(function(t) return t<1.0 or t>2.2 end)
-            check("landing before the strike is not a dodge",hurt==20 and dodge==0)
+            check("landing before the strike is not a dodge",hurt==B.TOLL_DAMAGE and dodge==0)
             run(deck,true,10,0.05)
-            check("landing after the strike is safe",m5Tools["Current Player Health"]==80)
+            check("landing after the strike is safe",m5Tools["Current Player Health"]==100-B.TOLL_DAMAGE)
             fresh()
             b.bellAge=30
             run(deck,true,1)
             W.hit=function() end
             run(deck,true,60)
             W.hit=floor
-            check("feet off the ship take nothing and earn nothing",m5Tools["Current Player Health"]==100 and (cm.stats.bellDodges or 0)==0)
+            check("feet off the ship take nothing",m5Tools["Current Player Health"]==100)
 
             -- Both bells at once.
             fresh()
@@ -2444,7 +2444,7 @@ do
         local hudTour=HUD.format({time=cm.time,course=colStage})
         check("impervious HUD names the mode",hudTour:find("THE SCRAPE (IMPERVIOUS)",1,true)~=nil,hudTour)
         cm:setImpervious(false)
-        check("fighting Scrape banner restored",cm.bannerText:find("BREAK 2 LOCKS",1,true)~=nil)
+        check("fighting Scrape banner restored",cm.bannerText:find("KNEE",1,true)~=nil)
         local Tour=require("scrape_impervious")
         check("impervious layout spawns no crew and reuses the bay",Tour.crew==false and not Tour.crewStart
             and not Tour.crewTick and Tour.map==Col.map and Tour.build~=Col.build and Tour.impervious==true)

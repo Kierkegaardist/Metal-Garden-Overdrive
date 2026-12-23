@@ -34,6 +34,11 @@ local POSE = {
     shoved  = { -9,  -7, -13,  30,  12,  14,   0, -14 },
     -- Midair tuck keeps the hand close until the palm opens on landing.
     carve   = { -4, -7, -6, 8, 6, -12, -32, 6 },
+    -- The knife hand, raised beside the gun. Low and to the left: the sight stays clear.
+    ready   = { 9, -9, -5, 6, 4, 2, 6, 24 },
+    -- The cut: drawn back over the left shoulder, then flat across the view.
+    drawn   = { 2, -16, 8, 14, -12, -10, -12, 26 },
+    across  = { 16, 18, -5, -4, 30, 12, 78, 28 },
     -- Landing: hand thrown down by the impact.
     impact  = { 4,   -6, -21, -20,  -4,   6, -40, -10 },
 }
@@ -49,10 +54,12 @@ local SPRING = {
     vault   = { k = 1500, z = 0.72 },
     slide   = { k = 900,  z = 0.58 },
     carve   = { k = 980, z = 0.68 },
+    ready   = { k = 700, z = 0.74 },
+    slash   = { k = 3600, z = 0.80 },
     land    = { k = 2100, z = 0.55 },
     recover = { k = 260,  z = 0.85 },
-    windup  = { k = 2450, z = 0.82 },
-    throw   = { k = 2460, z = 0.79 },
+    windup  = { k = 9500, z = 0.80 },
+    throw   = { k = 5200, z = 0.76 },
     flight  = { k = 670, z = 0.74 },
     catch   = { k = 920, z = 0.73 },
     pull    = { k = 590, z = 0.69 },
@@ -64,7 +71,7 @@ local SPRING = {
 -- Sustained phases (slide, carve) take t = entry ramp, e.g. min(1, age / 0.18),
 -- and leave through "recover" (about 0.2 s) or straight into another phase.
 A.LENGTH = { leap = 0.39, brace = 0.32, dash = 0.34, shove = 0.32, kick = 0.32, vault = 0.44, land = 0.3, recover = 0.2 }
-A.SUSTAINED = { fall = true, slide = true, carve = true }
+A.SUSTAINED = { fall = true, slide = true, carve = true, ready = true }
 -- Phases that belong to the grapple; everything else is a movement gesture and yields to ADS.
 local GRAPPLE = { windup = true, throw = true, flight = true, catch = true, pull = true, release = true, restore = true }
 -- Weight envelope of one-shot gestures: fade in over [0,a], out over [b,1].
@@ -219,6 +226,17 @@ function CURVE.carve(t, _, _, info)
     hand[7],hand[8]=hand[7]+24*steer-21*dive,hand[8]-35*dive
     return hand,0.12
 end
+-- An open heart ahead: the knife hand comes up, higher the closer it is. info.near 0..1.
+function CURVE.ready(t, _, _, info)
+    local near = info_(info, "near", 0, 1)
+    return mix(POSE.rest, POSE.ready, smooth(t) * (0.45 + 0.55 * near)), 0.1 + 0.25 * near
+end
+function CURVE.slash(t)
+    if t < 0.12 then return mix(POSE.ready, POSE.drawn, easeOut(t / 0.12)), 0 end
+    if t < 0.36 then return mix(POSE.drawn, POSE.across, smooth((t - 0.12) / 0.24)), 0 end
+    if t < 0.55 then return mix(POSE.across, POSE.across, 0), 0.2 end
+    return mix(POSE.across, POSE.ready, smooth((t - 0.55) / 0.45)), 0
+end
 -- Landing: the impact throws the hand down, it bounces back up. info.power 0..1.
 function CURVE.land(t, _, _, info)
     local power = info and tonumber(info.power) and clamp(info.power, 0, 1) or 0.6
@@ -234,7 +252,7 @@ function CURVE.recover(t, _, from)
 end
 -- Sample the entire cast clock inside the spring integrator. A slow frame
 -- can span the windup, launch and follow-through without losing a beat.
-A.wind, A.launch, A.releaseTime = 0.062, 0.132, 0.30
+A.wind, A.launch, A.releaseTime = 0.026, 0.062, 0.30
 function A.grapplePhase(age, flight, released)
     if released then return "release", clamp(released/A.releaseTime,0,1) end
     if age<A.wind then return "windup",clamp(age/A.wind,0,1) end
@@ -478,6 +496,7 @@ local function restoreBase(s)
         pcall(function() s.copy:SetVisibility(false,false) end)
         pcall(function() s.copy:K2_DestroyComponent(s.copy) end)
     end
+    s.knife=nil
     if s.hidden and valid(s.mesh) then
         pcall(function() s.mesh:UnHideBoneByName(FName("shoulder_l")) end)
     end
@@ -503,6 +522,8 @@ local function setup(s,p,m)
     c:CopyPoseFromSkeletalComponent(m)
     -- Only the left branch renders on the copy. Never touch weapon sockets.
     c:SetBoneScaleByName(FName("shoulder_r"),vec(0,0,0),1)
+    -- The stock knife is a bone of the arms; a copy made mid stab would freeze it in the air.
+    c:SetBoneScaleByName(FName("Utility_Knife"),vec(0,0,0),1)
     local function point(name)
         local a=c:GetBoneLocationByName(FName(name),1)
         return vec(a.X,a.Y,a.Z)
@@ -523,6 +544,162 @@ local function setup(s,p,m)
     end
     s.palm=add(point("middle1_l"),s.bones[3].pos,-1)
     s.across=add(point("index1_l"),point("pinky1_l"),-1)
+end
+
+-- ---------------------------------------------------------------- the blade
+-- The game's own knife, made long, in the raised hand: dark steel with one hot gold edge. Two
+-- mesh components on the player, not actors. They use the arm's own first-person material, so they
+-- sit in the fist at any field of view. A.wield raises it, A.sheathe hides it, A.drop removes it.
+A.KNIFE = {
+    mesh = "/Game/CustomContent/Assets/PlayerAssets/SM_Knife",
+    steel = "/Game/CustomContent/Assets/PlayerAssets/MI_Grenade_Knife_Bullet_New",
+    strip = "/Engine/BasicShapes/Cube",
+    scale = { 1.7, 2.0, 2.4 },          -- thick, wide, long: 34 cm of blade past the fist
+    grip = -4.6,                        -- the middle of the handle, in its own cm
+    palm = 7.5, inside = 3.0,           -- where the fist closes: out from the wrist, in from the back of the hand
+    lean = 0.30,                        -- tipped forward out of the fist
+    edge = { y = -1.34, z0 = 2.5, z1 = 11.0, thick = 0.20, wide = 0.42 },
+    gold = { 1, 0.52, 0.06 },
+}
+A.SLASH = 0.52
+local WIELD = setmetatable({}, { __mode = "k" })
+local function named(path)
+    local full = path .. "." .. path:match("[^/]+$")
+    local o = StaticFindObject(full)
+    if valid(o) then return o end
+    if A.mayLoad and LoadAsset then pcall(LoadAsset, full) o = StaticFindObject(full) end
+    return valid(o) and o or nil
+end
+-- While the ship is built, never in play: loading stalls the game.
+function A.prepare(pin)
+    if not StaticFindObject then return end
+    A.mayLoad = true
+    for _, path in ipairs({ A.KNIFE.mesh, A.KNIFE.steel, A.KNIFE.strip }) do
+        local ok, o = pcall(named, path)
+        if ok and o and pin then pin(o) end
+    end
+    A.mayLoad = false
+end
+local function part(p, parent, mesh)
+    local c = p:AddComponentByClass(StaticFindObject("/Script/Engine.StaticMeshComponent"), true,
+        { Rotation = { W = 1 }, Translation = vec(0, 0, 0), Scale3D = vec(1, 1, 1) }, false)
+    c:SetMobility(2)
+    c:SetCollisionEnabled(0)
+    c:SetCastShadow(false)
+    c:SetStaticMesh(mesh)
+    c:SetVisibility(false, false)
+    c:K2_AttachToComponent(parent, FName("None"), 2, 2, 2, false)
+    return c
+end
+local function forge(p, m)
+    local k = A.KNIFE
+    local mesh, steel, strip = named(k.mesh), named(k.steel), named(k.strip)
+    assert(mesh and steel and strip, "no knife in this game")
+    local b = { on = false, parent = m }
+    b.steel = part(p, m, mesh)
+    b.edge = part(p, b.steel, strip)
+    b.steel:SetMaterial(0, steel)
+    b.steel:SetBoundsScale(3)
+    b.edge:SetBoundsScale(3)
+    b.steel:SetRelativeScale3D(vec(k.scale[1], k.scale[2], k.scale[3]))
+    local e = k.edge
+    b.edge:K2_SetRelativeLocation(vec(0, e.y, (e.z0 + e.z1) / 2), false, {}, true)
+    b.edge:SetRelativeScale3D(vec(e.thick / 100, e.wide / 100, (e.z1 - e.z0) / 100))
+    b.hot = b.edge:CreateDynamicMaterialInstance(0, steel, FName("None"))
+    b.hot:SetVectorParameterValue(FName("Emissive Color"), { R = k.gold[1], G = k.gold[2], B = k.gold[3], A = 1 })
+    return b
+end
+-- The press still runs the stock stab, for its hit and its sound. Its own short knife must not
+-- fly past beside the long one, so that bone is hidden until a press comes with no long blade.
+local function stockKnife(w, on)
+    local b = w and w.made
+    if not b or (b.stock ~= false) == on or not valid(b.parent) then return end
+    b.stock = on
+    pcall(function()
+        if on then b.parent:UnHideBoneByName(FName("Utility_Knife"))
+        else b.parent:HideBoneByName(FName("Utility_Knife"), 0) end
+    end)
+end
+local function showBlade(w, on)
+    local b = w and w.made
+    if not b or b.on == on then return end
+    b.on = on
+    if on then stockKnife(w, false) end
+    if valid(b.steel) then b.steel:SetVisibility(on, false) end
+    if valid(b.edge) then b.edge:SetVisibility(on, false) end
+end
+function A.drop(p)
+    local w = p and WIELD[p]
+    if not w then return end
+    stockKnife(w, true)
+    WIELD[p] = nil
+    local b = w.made
+    for _, c in ipairs(b and { b.edge, b.steel } or {}) do
+        if valid(c) then pcall(function() c:K2_DestroyComponent(c) end) end
+    end
+end
+-- heat: how bright the edge burns.
+function A.wield(p, heat)
+    local w = WIELD[p] or {}
+    WIELD[p] = w
+    w.up = true
+    w.heat = heat or 1
+end
+-- Down, once a swing already under way is through.
+function A.sheathe(p)
+    local w = p and WIELD[p]
+    if not w then return end
+    w.up = false
+    if not w.swing then showBlade(w, false) end
+end
+function A.swing(p)
+    local w = p and WIELD[p]
+    if w and w.up then w.swing = 0 return true end
+    stockKnife(w, true)
+    return false
+end
+function A.swinging(p)
+    local w = p and WIELD[p]
+    return w ~= nil and w.swing ~= nil
+end
+function A.wielding(p)
+    local w = p and WIELD[p]
+    return w ~= nil and (w.up == true or w.swing ~= nil) and not w.broken
+end
+-- In the fist of the pose just made. Everything here is in the frame of the arms.
+local function hold(s, p, m)
+    local w, c, k = WIELD[p], s.copy, A.KNIFE
+    if not w or w.broken then return end
+    if w.made and (not valid(w.made.steel) or not valid(w.made.edge) or w.made.parent:GetAddress() ~= m:GetAddress()) then
+        local up, swing, heat = w.up, w.swing, w.heat
+        A.drop(p)
+        w = { up = up, swing = swing, heat = heat }
+        WIELD[p] = w
+    end
+    if not w.made then w.made = forge(p, m) end
+    local b, hand = w.made, s.bones[3]
+    if not s.knife then
+        -- Once a pose: how the handle lies in the hand, in the hand's own frame.
+        local thumb, out = unit(s.across), unit(s.palm)
+        local inside = unit(cross(out, thumb))
+        local z = unit(add(thumb, out, k.lean))
+        local y = unit(add(M3(out, -1), z, dot(out, z)))        -- the edge looks away from the wrist
+        local q = turn(vec(0, 0, 1), z)
+        q = qmul(turn(rotate(q, vec(0, 1, 0)), y), q)
+        local at = add(M3(out, k.palm), inside, k.inside)
+        local back = qinv(hand.q)
+        s.knife = { q = qmul(back, q), at = rotate(back, add(at, z, -k.grip * k.scale[3])) }
+    end
+    local at = c:GetBoneLocationByName(hand.id, 1)
+    local q = quat(c:GetBoneRotationByName(hand.id, 1))
+    local pitch, yaw, roll = rotFromQuat(qmul(q, s.knife.q))
+    b.steel:K2_SetRelativeLocationAndRotation(add(at, rotate(q, s.knife.at)), { Pitch = pitch, Yaw = yaw, Roll = roll }, false, {}, true)
+    local heat = math.floor(w.heat * 8 + 0.5) / 8
+    if heat ~= b.heat then
+        b.heat = heat
+        b.hot:SetScalarParameterValue(FName("Emissive Strength"), heat)
+    end
+    showBlade(w, true)
 end
 
 local function apply(s,cam,phase,t,p,weight)
@@ -566,11 +743,12 @@ local function apply(s,cam,phase,t,p,weight)
     pose(b,lower)
     pose(h,palm)
     -- Grip is a spring channel too, including interrupted casts.
-    local curl=o[8]+(GRAPPLE[phase] and 0 or 16)
+    local fist=GRAPPLE[phase] or A.wielding(p)
+    local curl=A.wielding(p) and math.max(26,o[8]) or o[8]+(fist and 0 or 16)
     -- Component-space rotations are cumulative along each finger.
     -- The outer fingers close first, the index stays long through release.
     local axis=unit(s.across)
-    local grip=GRAPPLE[phase] and math.max(0,curl) or 0
+    local grip=fist and math.max(0,curl) or 0
     for _,bone in ipairs(s.digits) do
         local bendScale=(0.76+0.09*bone.finger)*(bone.joint==1 and 1 or 1.34)
         local closure=grip*(bone.joint==1 and 0.65 or bone.joint==2 and 2.1 or 2.85)
@@ -727,6 +905,15 @@ function A.pose(p, phase, t, dt, info)
     t = clamp(tonumber(t) or 0, 0, 1)
     if not CURVE[phase] then return nil end
     local s = S[p] if not s then s = newState() S[p] = s end
+    -- A swing of the long blade takes the arm from whatever it was doing, the line included.
+    local w = WIELD[p]
+    if w and w.swing then
+        w.swing = w.swing + dt
+        if w.swing >= A.SLASH then
+            w.swing = nil
+            if not w.up then showBlade(w, false) end
+        else phase, t, info = "slash", w.swing / A.SLASH, nil end
+    end
     local cam = getCam(p)
     -- Native weapon animation has priority: reloads and weapon switches always,
     -- ADS for movement gestures. The arm fades back in from zero afterwards.
@@ -737,15 +924,18 @@ function A.pose(p, phase, t, dt, info)
         if s.weapon and s.weapon~=weapon then s.switchEnd=s.time+0.32 end
         s.weapon=weapon
         aiming=tools["Is Aiming?"]==true
-        if tools["Is Reloading?"] or s.time<(s.switchEnd or 0) then
+        -- The stock knife swing owns both arms, as a reload does, on the line too.
+        if tools["Is Reloading?"] or s.time<(s.switchEnd or 0) or (info and info.knife and not A.wielding(p)) then
             s.time=s.time+dt
             if s.copy then restoreBase(s) end
             s.w,s.enterW,s.fromWeight=0,0,0
+            showBlade(w,false)
             return nil
         end
     end
     local weight=animate(s,phase,t,dt,info,cam,aiming)
     if aiming and not GRAPPLE[phase] and weight<0.03 then
+        showBlade(w,false)
         if s.copy then restoreBase(s) end
         s.w,s.enterW=0,0
         return nil
@@ -756,7 +946,17 @@ function A.pose(p, phase, t, dt, info)
             setup(s,p,mesh)
             return apply(s,cam,phase,t,p,weight)
         end)
-        if ok then s.hand=result return result end
+        if ok then
+            if A.wielding(p) then
+                local fine,why=pcall(hold,s,p,mesh)
+                if not fine then
+                    print("[OD] blade error ",why,"\n")
+                    A.drop(p)
+                    WIELD[p]={broken=true}
+                end
+            end
+            s.hand=result return result
+        end
         print("[OD] arm error ",result,"\n")
         s.broken=true
         restoreBase(s)
@@ -780,6 +980,7 @@ function A.reset(p)
         restoreBase(s)
         S[p] = nil
     end
+    showBlade(p and WIELD[p], false)     -- no hand, no blade
 end
 
 -- Test hook: run the spring and weight model with no engine objects.

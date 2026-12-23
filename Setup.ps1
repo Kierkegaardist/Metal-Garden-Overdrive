@@ -4,7 +4,9 @@ param(
     [string]$Game,
     [string]$LoaderZip,
     [switch]$WithLift,
-    [switch]$WithColossus
+    [switch]$WithColossus,
+    [switch]$WithPenitent,
+    [switch]$WithRadio
 )
 $ErrorActionPreference = 'Stop'
 $shipping = 'MetalGarden\Binaries\Win64\MetalGarden-Win64-Shipping.exe'
@@ -143,12 +145,14 @@ function Set-OverdriveScripts {
     }
 }
 
-# Change only the named containers that belong to this installation (Lift & Colossus).
+# Change only the named containers that belong to this installation (Lift, Colossus, Penitent, Radio).
 # Restore the previous set if the script or loader installation fails.
 $paks = "$Game\MetalGarden\Content\Paks\~mods"
 $pakSets = @(
     @{ prefix = 'MGOverdriveLift_P';     folder = "$PSScriptRoot\Lift";     prop = 'liftHashes';     enabled = [bool]$WithLift },
-    @{ prefix = 'MGOverdriveColossus_P'; folder = "$PSScriptRoot\Colossus"; prop = 'colossusHashes'; enabled = [bool]$WithColossus }
+    @{ prefix = 'MGOverdriveColossus_P'; folder = "$PSScriptRoot\Colossus"; prop = 'colossusHashes'; enabled = [bool]$WithColossus },
+    @{ prefix = 'MGOverdrivePenitent_P'; folder = "$PSScriptRoot\Penitent"; prop = 'penitentHashes'; enabled = [bool]$WithPenitent },
+    @{ prefix = 'MGOverdriveRadio_P';    folder = "$PSScriptRoot\Radio";    prop = 'radioHashes';    enabled = [bool]$WithRadio }
 )
 $newHashes = @{}
 $toCopy = @()

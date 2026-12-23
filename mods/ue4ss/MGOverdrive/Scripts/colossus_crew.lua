@@ -4,12 +4,18 @@
 -- dorsal garrisons (fore & aft) and both M4 boiler crossings kept clear.
 local W=require("world")
 local L=require("colossus_loco")
+local Threat=require("colossus_threat")
 local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local Crew={}
 
 Crew.MAX_ALIVE=8
 Crew.ACTOR_BUDGET=4
+-- A shot goes where your course will be when it gets there, give or take this many seconds
+-- of your own speed. Standing still, they do not miss.
+Crew.ERROR=0.14
+Crew.LULL2=1.4         -- Act 2 on: seconds between their shots, times this
+Crew.BOLT={marksman=4000,harpooner=2500,shield=2100}
 
 -- Hull-local spawn pads (cm relative to hullRoot, roof Z = 0, +X fore).
 -- Every pad sits on a verified walkable deck clear of boiler crossings & ramps.
@@ -164,6 +170,7 @@ function Crew.deploy(p,st,spawnFn,padName,role)
     local e=spawnFn(p,st,z,d)
     if not e or not W.valid(e.actor) then return nil end
     local a=e.actor
+    m.crewUp=(m.crewUp or 0)+1          -- radio_scrape.lua listens in
     e.dredger=true
     e.colossus=true
     e.role=role
@@ -238,6 +245,7 @@ function Crew.tick(p,st,dt,pos,spawnFn,destroyFn)
     if not c or not c.machine then return end
     local m=c.machine
     if m.stage=="collapse" or m.stage=="escaped" or m.stage=="failed" then return end
+    if m.hunt and m.hunt.phase=="won" then return end      -- nobody else comes out
     local q=L.worldToLocal(pos,m:getHullFrame())
 
     -- Smoking wreckage on destroyed dorsal garrisons.
@@ -311,6 +319,26 @@ local function stepSafe(p,e,ep,move,t)
     if not e.edge then a:AddMovementInput(move,1,true) end
 end
 
+-- Where to point a shot that leaves in wait seconds and then flies at speed.
+function Crew.aim(m,e,muzzle,pos,wait,speed)
+    if not m or not m.path then return W.copy(pos) end
+    local at=pos
+    for _=1,2 do at=Threat.forecast(m,wait+len(add(at,muzzle,-1))/speed) or pos end
+    e.shots=(e.shots or 0)+1
+    local n=e.shots+13*(e.side or 1)+(e.actor.GetAddress and e.actor:GetAddress()%97 or 0)
+    local a,b=n*2.399963,(n*0.618034)%1
+    local miss=len(Threat.velocity(m))*Crew.ERROR*b
+    return add(at,v(math.cos(a)*miss,math.sin(a)*miss,math.sin(a*1.7)*miss*.6))
+end
+
+-- A blocked view is looked at again a tenth of a second later, not every frame.
+local function sees(p,e,from,to,t)
+    if t<(e.blindUntil or 0) then return false end
+    if not W.hit(p,from,to,e.actor) then return true end
+    e.blindUntil=t+.1
+    return false
+end
+
 function Crew.drive(p,st,e,ep,pos,dir,dist,ground,detour,damage)
     local a,t=e.actor,st.time
     local m=st.crew and st.crew.machine
@@ -324,8 +352,11 @@ function Crew.drive(p,st,e,ep,pos,dir,dist,ground,detour,damage)
     if role=="shield" and W.valid(e.shield) then
         local yaw=math.deg(math.atan(dir.Y,dir.X))
         local sPos=add(ep,v(dir.X*76,dir.Y*76,4))
-        e.shield:K2_SetActorLocationAndRotation(sPos,{Pitch=0,Roll=0,Yaw=yaw+90},false,{},false)
+        W.place(e.shield,sPos,{Pitch=0,Roll=0,Yaw=yaw+90})
     end
+    -- The bell is down. They have seen what you do, and stop shooting.
+    if m and m.hunt and m.hunt.phase=="won" then return end
+    local second=m and m.hunt and (m.hunt.act or 1)>=2
 
     local hp=a["Total Health"]
     if hp<(e.hp or hp) then
@@ -338,7 +369,9 @@ function Crew.drive(p,st,e,ep,pos,dir,dist,ground,detour,damage)
     if role=="climber" then
         if e.bite then
             if t>=e.bite then
-                if dist3<250 and not W.hit(p,ep,pos,a) then damage(p,pos,ep,12,1) end
+                if dist3<250 and not W.hit(p,ep,pos,a) then
+                    if m then Threat.hit(p,m,pos,{kind="crew",damage=12,source=ep,cut=false}) else damage(p,pos,ep,12,1) end
+                end
                 e.bite=nil
                 a:LaunchCharacter(v(-dir.X*360,-dir.Y*360,180),true,true)
             end
@@ -352,7 +385,7 @@ function Crew.drive(p,st,e,ep,pos,dir,dist,ground,detour,damage)
         end
         if ground then
             cm.MaxWalkSpeed=1040
-            if delta.Z>160 and delta.Z<1550 and dist<1600 and t>=(e.leap or 0) and not W.hit(p,ep,pos,a) then
+            if delta.Z>160 and delta.Z<1550 and dist<1600 and t>=(e.leap or 0) and sees(p,e,ep,pos,t) then
                 local spd=math.min(1250,dist*0.95)
                 a:LaunchCharacter(v(dir.X*spd,dir.Y*spd,math.min(1280,760+delta.Z*0.45)),true,true)
                 e.leap=t+2.1
@@ -405,25 +438,25 @@ function Crew.drive(p,st,e,ep,pos,dir,dist,ground,detour,damage)
         if not wall then
             if a["Play Gun Fire Anim"] then a["Play Gun Fire Anim"](a) end
             local boltDir=unit(add(e.lock,muzzle,-1))
+            local hurts=isMarksman and 16 or (isHarpooner and 11 or 9)
             local bolt={
                 pos=muzzle,source=ep,owner=a,dir=boltDir,
-                speed=isMarksman and 4000 or (isHarpooner and 2500 or 2100),
-                amount=isMarksman and 16 or (isHarpooner and 11 or 9),
+                speed=Crew.BOLT[role] or Crew.BOLT.shield,
+                amount=0,           -- the harm goes through Threat.hit, below
                 width=isHarpooner and 14 or 10,
                 material=mat,expire=t+3.0,
             }
-            if isHarpooner then
-                bolt.onHit=function(pl,ppos)
-                    local yank=unit(add(ep,ppos,-1))
-                    pl.CharacterMovement:SetMovementMode(3,0)
-                    pl.CharacterMovement.Velocity=add(v(0,0,220),yank,480)
-                end
+            -- A bullet spares the line. A harpoon takes you off it and drags you in.
+            bolt.onHit=function(pl,ppos)
+                Threat.hit(pl,m,ppos,{kind="crew",damage=hurts,source=ep,cut=isHarpooner,
+                    impulse=isHarpooner and add(v(0,0,220),unit(add(ep,ppos,-1)),480) or nil})
             end
             st.bolts[#st.bolts+1]=bolt
             W.fxAt(p,"air",ep,isMarksman and 1.45 or 1.15,0.22,"col_crew_shot")
         end
         e.lock=nil
-        e.attack=t+(isMarksman and (spotted and 2.3 or 3.4) or (isHarpooner and 2.6 or 2.1))
+        -- In Act 2 the ship has an arm in the air, and they give it room.
+        e.attack=t+(isMarksman and (spotted and 2.3 or 3.4) or (isHarpooner and 2.6 or 2.1))*(second and Crew.LULL2 or 1)
         return
     end
 
@@ -435,12 +468,13 @@ function Crew.drive(p,st,e,ep,pos,dir,dist,ground,detour,damage)
         stepSafe(p,e,ep,detour(p,e,ep,move,t) or move,t)
     end
 
-    if t>=e.attack and dist3<rangeLimit and not W.hit(p,muzzle,pos,a) then
+    if t>=e.attack and dist3<rangeLimit and sees(p,e,muzzle,pos,t) then
         cm:StopMovementImmediately()
-        local vel=p.CharacterMovement.Velocity
-        local leadTime=isMarksman and (spotted and 0.30 or 0.14) or (isHarpooner and 0.18 or 0.10)
-        e.lock=add(pos,vel,leadTime)
-        e.attack=t+(isMarksman and (spotted and 1.0 or 1.55) or (isHarpooner and 0.78 or 0.62))
+        local wait=isMarksman and (spotted and 1.0 or 1.55) or (isHarpooner and 0.78 or 0.62)
+        if second and (m.hunt.phase=="turn" or Threat.clash(m,wait+dist3/(Crew.BOLT[role] or Crew.BOLT.shield))) then return end
+        if m then m.crewSaw=(m.crewSaw or 0)+1 end
+        e.lock=Crew.aim(m,e,muzzle,pos,wait,Crew.BOLT[role] or Crew.BOLT.shield)
+        e.attack=t+wait
     end
 end
 

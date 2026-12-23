@@ -212,17 +212,55 @@ do
     local air=F.low({},1,{slide=true},{},false,fast,y,x,false,638,true)
     check("air slide turns without dropping",air.Y>0 and air.Z==fast.Z)
     local anchor=V(0,0,2400)
-    local swing=M.pendulum(fast,anchor,y,0.05,2400)
-    check("swing keeps tangent",swing.X>1750 and swing.Z<=280)
     check("bottom release",M.sling(fast,anchor).X>2000)
     check("side release",M.sling(fast,y).X==1800)
-    local slack=M.pendulum(V(1000,0,-250),anchor,zero,0.016,2800)
-    check("slack rope allows fall",slack.Z==-250 and slack.X==1000)
-    local tight=M.pendulum(V(1200,0,-600),anchor,y,0.016,2400)
-    check("taut rope catches and steers",tight.Z>0 and tight.X>1200 and tight.Y>0)
-    local caught=M.pendulum(V(1200,0,-600),anchor,zero,0.016,2400)
-    check("catch redirects 48 percent of radial energy",near(caught.X^2,1200^2+0.48*600^2,0.01))
-    check("shortening rope hauls up",M.pendulum(zero,anchor,zero,0.016,2300).Z>1000)
+    check("a falling release is not thrown down",M.sling(V(1800,0,-300),anchor).Z==-300)
+    -- One solver for haul and swing. The same second must come out the same at any
+    -- frame rate, and holding a rope must never make speed out of nothing.
+    local function fly(c,vel,pos,at,fps,seconds,gravity)
+        c.rope=c.rope or len(M.sub(at,pos))
+        local out={fastest=0,longest=0}
+        for i=1,math.floor(seconds*fps+0.5) do
+            local load,taut
+            vel,c.rope,load,taut=M.line(vel,M.sub(at,pos),c,1/fps)
+            vel.Z=vel.Z-(gravity or 1225)/fps
+            pos=M.add(pos,M.scale(vel,1/fps))
+            out.fastest=math.max(out.fastest,len(vel))
+            out.longest=math.max(out.longest,len(M.sub(at,pos))-c.rope)
+            check("load stays in range",load>=0 and load<=1)
+        end
+        out.vel,out.pos,out.rope=vel,pos,c.rope
+        return out
+    end
+    local ref={}
+    for _,fps in ipairs({30,60,144}) do
+        local aim=M.norm(V(2000,0,1200))
+        local pull=fly({reel=1,aim=aim,gravity=1225},V(),V(),V(2000,0,1200),fps,0.25)
+        check("the bite is immediate @"..fps,len(pull.vel)>1300,len(pull.vel))
+        ref.pull=ref.pull or pull
+        check("haul matches @"..fps,len(M.sub(pull.pos,ref.pull.pos))<60,len(M.sub(pull.pos,ref.pull.pos)))
+        local hang=fly({reel=1,rest=190,aim=aim,gravity=1225},V(),V(),V(2000,0,1200),fps,3)
+        check("the haul ends at the hook, not through it @"..fps,near(len(M.sub(V(2000,0,1200),hang.pos)),190,45) and len(hang.vel)<420,len(M.sub(V(2000,0,1200),hang.pos)))
+        local arc=fly({reel=0},V(1500,0,0),V(),V(0,0,2000),fps,1)
+        check("a swing climbs @"..fps,arc.pos.X>1100 and arc.pos.Z>300 and arc.longest<40,arc.longest)
+        check("a swing makes no speed of its own @"..fps,arc.fastest<=1510,arc.fastest)
+        ref.arc=ref.arc or arc
+        check("swing matches @"..fps,len(M.sub(arc.pos,ref.arc.pos))<60,len(M.sub(arc.pos,ref.arc.pos)))
+        local fall=fly({reel=0},V(700,0,-1300),V(),V(300,0,1500),fps,0.4)
+        check("a fall turns into swing @"..fps,fall.vel.X>1000 and fall.longest<140,fall.vel.X)
+        local low=fly({reel=0,pay=1},V(),V(),V(0,0,600),fps,1)
+        check("pulling back lets you down @"..fps,low.pos.Z<-500 and low.pos.Z>-1300,low.pos.Z)
+    end
+    local free=M.line(V(1000,0,-250),anchor,{reel=0,rope=2800},0.016)
+    check("a loose line is not felt",free.X==1000 and free.Z==-250)
+    local aside=M.line(V(1500,0,0),V(3000,0,0),{reel=1,rope=3000,aim=M.norm(V(1,0.4,0))},0.1)
+    check("the view steers the haul",aside.Y>80,aside.Y)
+    local steer=M.line(V(1200,0,0),anchor,{reel=0,rope=2400,wish=y},0.1)
+    check("strafe steers the swing",steer.Y>150,steer.Y)
+    local fastIn=V(3000,0,0)
+    check("no cut to speed you brought",len(M.line(fastIn,V(4000,0,0),{reel=1,rope=4000,aim=x},0.016))>=2999)
+    check("solver never edits its inputs",fastIn.X==3000 and anchor.Z==2400)
+    check("bad input is survived",M.line({X=0/0},V(0,0,0),{rope=1},0.016).X==0)
     for _,held in ipairs({true,false}) do
         local state={lipDir=x,plant={speed=1200,top=190,untilTime=1.1}}
         check("plant lifts",F.climb(state,1,zero,x,held).Z==620)
@@ -529,10 +567,10 @@ do
         return state
     end
     for _,fps in ipairs({30,60,120}) do
-        local cock=run(fps,1/15)
-        local reach=run(fps,1/6)
-        check("draw and extend at "..fps,cock.pos[1]<-4 and reach.pos[1]>10)
-        check("open through launch at "..fps,reach.pos[8]<-8)
+        local cock=run(fps,1/30)
+        local reach=run(fps,0.1)
+        check("draw and extend at "..fps,cock.pos[1]<-4 and reach.pos[1]>10,cock.pos[1].." "..reach.pos[1])
+        check("open through launch at "..fps,reach.pos[8]<-8,reach.pos[8])
         check("close under load at "..fps,run(fps,1/3).pos[8]>16)
         check("abort fades fully at "..fps,run(fps,0.5,0.2).w<0.001)
         for _,t in ipairs({0.1,0.2,0.3,0.5,0.7}) do
@@ -561,6 +599,9 @@ do
     check("long swing stays connected",state.grip and state.grip.latched)
     W.hit=function() return V(600,0,400) end
     state.time=5.1
+    G.tick(pawn,state,1/60,zero,aim,V(0,1,0),zero,zero,zero,false)
+    check("a corner brushing past does not cut the line",state.grip.release==nil)
+    state.time=5.3
     G.tick(pawn,state,1/60,zero,aim,V(0,1,0),zero,zero,zero,false)
     check("wall breaks line",state.grip.release~=nil)
     G.reset(pawn,state)
@@ -613,8 +654,9 @@ do
     state.time=0.7
     g.rope=4600
     pawn.CharacterMovement.Velocity=velocity
-    G.tick(pawn,state,1/60,zero,aim,right,zero,velocity,aim,false)
-    check("static slack coasts",g.force==0 and pawn.CharacterMovement.Velocity==velocity)
+    g.reel,g.hauling=0,false
+    G.tick(pawn,state,1/60,zero,V(0,0,1),right,zero,velocity,zero,false)
+    check("static slack coasts",g.reel==0 and not g.taut and len(M.sub(pawn.CharacterMovement.Velocity,velocity))<0.01)
     local axis=g.cross
     state.time=0.8
     G.tick(pawn,state,1/60,zero,aim,V(0,-1,0),zero,velocity,aim,false)
@@ -631,7 +673,7 @@ do
     E.resolve=function() end
     local aim=V(0,0,1)
     local right=V(0,1,0)
-    local function step(point,rope,velocity)
+    local function step(point,rope,velocity,look)
         local state={time=0}
         W.hit=function() return V(0,0,1500),zero end
         G.cast(pawn,state,zero,aim)
@@ -639,19 +681,155 @@ do
         state.time=1
         state.grip.mount=function() return point end
         state.grip.rope=rope
+        if look then state.grip.reel,state.grip.hauling=0,false end
         pawn.CharacterMovement.Velocity=velocity
-        G.tick(pawn,state,1/60,zero,aim,right,zero,velocity,zero,false)
+        G.tick(pawn,state,1/60,zero,look or aim,right,zero,velocity,zero,false)
         return state,pawn.CharacterMovement.Velocity
     end
     local state,vel=step(V(0,0,1250),1500,zero)
     check("fast plunge opens latch",state.grip.release and len(vel)==0)
     local free=V(0,0,-2000)
-    state,vel=step(V(0,0,1540),2500,free)
+    state,vel=step(V(0,0,1540),2500,free,V(1,0,0))
     check("slack moving line preserves fall",len(diff(vel,free))<0.01)
     state,vel=step(V(0,0,1540),1500,zero)
     check("taut haul bounded",vel.Z>0 and len(vel)<=3600.01)
     G.release(pawn,state)
     check("release preserves impulse once",len(diff(pawn.CharacterMovement.Velocity,vel))<0.01)
+end
+-- What the hook does for you: near misses, edges, corners, and the leap.
+do
+    E.resolve=function() end
+    local member=E.member
+    E.member=function() end
+    local aim,right=V(1,0,0),V(0,1,0)
+    -- A box from x0 to x1, y +-400, up to z=top, over open air.
+    local function box(x0,x1,top)
+        return function(_,a,b)
+            local d=M.sub(b,a)
+            if math.abs(d.X)<1e-6 then
+                if a.X>x0 and a.X<x1 and math.abs(a.Y)<400 and a.Z>top and b.Z<=top then return V(a.X,a.Y,top),V(0,0,1) end
+                return
+            end
+            local u=(x0-a.X)/d.X
+            if u<0 or u>1 then return end
+            local y,z=a.Y+u*d.Y,a.Z+u*d.Z
+            if math.abs(y)<400 and z<top then return V(x0,y,z),V(-1,0,0) end
+        end
+    end
+    W.hit=box(2000,2600,-40)
+    local state={time=0,flow={}}
+    local found=G.find(pawn,state,zero,aim)
+    check("a near miss still catches",found and found.assisted and found.anchor.Z<-40)
+    check("the exact ray needs no help",not G.find(pawn,state,zero,(M.norm(V(1,0,-0.05)))).assisted)
+    check("open sky is still a miss",not G.find(pawn,state,zero,V(0,0,1)))
+    -- Hook the wall 100 under its top with forward held: end up over the edge.
+    for _,held in ipairs({true,false}) do
+        W.hit=box(2000,3200,700)
+        state={time=0,flow={}}
+        local pos,vel=V(),V()
+        local move={SetMovementMode=function() end,Velocity=vel}
+        local body={IsValid=pawn.IsValid,CharacterMovement=move,CapsuleComponent=pawn.CapsuleComponent}
+        function body:K2_GetActorLocation() return pos end
+        local look=M.norm(V(2000,0,540))
+        G.cast(body,state,V(0,0,60),look)
+        check("edge found above the hook",state.grip.ledge and near(state.grip.ledge,100,2) and state.grip.into.X==1)
+        local let
+        for i=1,240 do
+            state.time=i/60
+            local eye=M.add(pos,V(0,0,60))
+            if state.grip and not state.grip.release then
+                G.tick(body,state,1/60,eye,M.norm(M.sub(V(2000,0,600),eye)),right,pos,move.Velocity,held and aim or zero,false)
+            elseif not let then let=true break end
+            vel=move.Velocity
+            vel.Z=vel.Z-1225/60
+            if pos.X+vel.X/60>1960 and pos.Z-100<700 then vel.X=0 end
+            pos=M.add(pos,M.scale(vel,1/60))
+        end
+        if held then
+            check("forward carries you over the edge",let and pos.Z>800 and move.Velocity.X>=780 and move.Velocity.Z<=361,pos.Z)
+        else
+            check("without forward you hang there",not let and pos.Z<620 and len(move.Velocity)<400,pos.Z)
+            local up=G.leap(body,state,pos,move.Velocity,aim)
+            check("jump from the hang clears the edge",up.Z>850 and state.flow.over and near(state.flow.over.top,700,2),up.Z)
+            check("jump keeps speed",G.leap(body,state,pos,V(0,1700,300),zero).Y==1700)
+        end
+    end
+    -- Look rule, with room between start and stop so it never flickers.
+    W.hit=function() return V(3000,0,0),V(-1,0,0) end
+    state={time=0,flow={}}
+    G.cast(pawn,state,zero,aim)
+    W.hit=function() end
+    local function sight(degrees,wish)
+        state.time=state.time+0.2
+        local a=math.rad(degrees)
+        for _=1,20 do
+            state.time=state.time+1/60
+            pawn.CharacterMovement.Velocity=zero
+            G.tick(pawn,state,1/60,zero,V(math.cos(a),math.sin(a),0),right,zero,zero,wish or zero,false)
+        end
+        return state.grip.reel
+    end
+    check("facing the hook hauls",sight(0)==1 and sight(30)==1)
+    check("looking away swings",sight(60)<0.05)
+    check("between the two it stays as it was",sight(32)<0.05 and sight(20)>0.95 and sight(32)>0.95)
+    check("pull back lets line out",sight(0,V(-1,0,0))<0.05 and state.grip.pay>0.9)
+    G.reset(pawn,state)
+    -- A slab from x0 to x1 and z0 to z1. As in the engine, a trace that starts inside
+    -- hits right there, facing back along the trace.
+    local function slab(x0,x1,z0,z1)
+        return function(_,a,b)
+            local d=M.sub(b,a)
+            if a.X>x0 and a.X<x1 and a.Z>z0 and a.Z<z1 then return V(a.X,a.Y,a.Z),(M.norm(M.scale(d,-1))) end
+            local near,far,n=0,1
+            for _,k in ipairs({"X","Z"}) do
+                local lo,hi=k=="X" and x0 or z0,k=="X" and x1 or z1
+                if math.abs(d[k])<1e-6 then if a[k]<=lo or a[k]>=hi then return end
+                else
+                    local u,w=(lo-a[k])/d[k],(hi-a[k])/d[k]
+                    if u>w then u,w=w,u end
+                    if u>near then near=u n=k=="X" and V(d.X>0 and -1 or 1,0,0) or V(0,0,d.Z>0 and -1 or 1) end
+                    far=math.min(far,w)
+                end
+            end
+            if near>far or not n then return end
+            return M.add(a,M.scale(d,near)),n
+        end
+    end
+    W.hit=slab(1700,3000,950,1050)
+    local function under(x)
+        state={time=0,flow={}}
+        G.cast(pawn,state,zero,(M.norm(V(x,0,950))))
+        return state.grip
+    end
+    local rim=under(1780)
+    check("just under a rim catches the rim",near(rim.anchor.X,1700,1) and rim.into and rim.into.X==1 and near(rim.ledge,76,2))
+    local deep=under(2100)
+    check("deep under a slab stays put",near(deep.anchor.Z,950,1) and near(deep.anchor.X,2100,1) and not deep.ledge)
+    -- A deck hooked from its own height: land on it, never against its side.
+    W.hit=slab(1700,3000,-100,0)
+    state={time=0,flow={}}
+    do
+        local pos,vel=V(0,0,150),V()
+        local body={IsValid=pawn.IsValid,CapsuleComponent=pawn.CapsuleComponent,CharacterMovement={SetMovementMode=function() end,Velocity=vel}}
+        function body:K2_GetActorLocation() return pos end
+        G.cast(body,state,V(0,0,210),(M.norm(V(2000,0,-215))))
+        check("the deck top is hooked",state.grip.floor and near(state.grip.anchor.Z,0,1))
+        local low,let=1e9
+        for i=1,180 do
+            state.time=i/60
+            local eye=M.add(pos,V(0,0,60))
+            if not state.grip or state.grip.release then let=true break end
+            G.tick(body,state,1/60,eye,(M.norm(M.sub(state.grip.anchor,eye))),right,pos,body.CharacterMovement.Velocity,aim,false)
+            vel=body.CharacterMovement.Velocity
+            vel.Z=vel.Z-1225/60
+            pos=M.add(pos,M.scale(vel,1/60))
+            if pos.X>1660 then low=math.min(low,pos.Z) end
+        end
+        check("the haul comes in over the deck",let and low>100,low)
+        check("it lands you there, not past it",M.hlen(vel)<1800 and M.hlen(vel)>1200,M.hlen(vel))
+    end
+    G.reset(pawn,state)
+    E.member=member
 end
 for _,scenario in ipairs({"hold","early","ceiling","dead","cover"}) do
     local state={time=0}
@@ -720,6 +898,23 @@ do
     G.restoreWater(swimPawn,state)
     check("restoreWater re-enables swimming",swimPawn["Can Player Swim in Current Water Volume?"]==true and not state.swimRestore)
     W.fxAt,W.vfx=oldFxAt,oldVfx
+end
+-- The crosshair tint. The widget outlives the run, so it must go back as it was.
+do
+    local HUD=require("hud")
+    local yes=function() return true end
+    local tint={R=0.9,G=0.8,B=0.7,A=1}
+    local image={IsValid=yes,Brush={TintColor={SpecifiedColor=tint}}}
+    function image:SetBrushTintColor(c) self.Brush.TintColor=c end
+    local function shown() return image.Brush.TintColor.SpecifiedColor end
+    local state={hudWidget={IsValid=yes,Crosshair_Pistol_Outer=image}}
+    HUD.aim(state,true)
+    check("crosshair lights up in reach",shown().R==HUD.READY.R and shown().G==HUD.READY.G)
+    HUD.aim(state,false)
+    check("crosshair goes back out of reach",shown().R==0.9 and shown().B==0.7)
+    HUD.aim(state,true)
+    HUD.reset(state)
+    check("crosshair is restored when the run ends",shown().R==0.9 and shown().G==0.8 and shown().B==0.7)
 end
 print(string.format("%d passed, %d failed", pass, fail))
 return fail

@@ -1,7 +1,8 @@
 -- Compact, toggleable (H key) Overdrive HUD driven through Metal Garden's native PlayerHUD_C
--- (Text_Autosave readout + native BossHealthbar for Colossus integrity / collapse countdown).
+-- (Text_Autosave readout + native BossHealthbar for an open heart / collapse countdown).
 -- Pure formatting helpers have zero UE4SS dependency for offline Lua 5.4 unit tests.
 local Records=require("records")
+local Hunt=require("colossus_hunt")
 local HUD={}
 
 local function fmtTime(t)
@@ -12,81 +13,85 @@ local function fmtTime(t)
     return string.format("%.1fs",sec)
 end
 
-local function cfgTag(name)
-    if name=="fortified" then return "FORT"
-    elseif name=="overclocked" then return "OC"
-    else return "STD" end
+-- Minutes and seconds are enough for a clock you glance at.
+local function clock(t)
+    t=math.floor(math.max(0,t or 0))
+    return string.format("%d:%02d",math.floor(t/60),t%60)
 end
 
-local function colossusObjective(m,dm)
-    if not m or not dm then return nil end
-    local pos=m.lastPlayerPos
-    -- 0. Urgent telegraphed boss attacks take priority!
-    local b=m.boss
-    if b then
-        if b.bellPhase=="windup" then
-            return "!! KEEL BELL TOLL INCOMING — JUMP OR GRAPPLE AIRBORNE !!"
-        elseif b.eyePhase=="charge" then
-            return b.eyePath and "!! BOW EYE LOCKED — CROSS THE STEAM OR SWING OVER IT !!"
-                or "!! BOW EYE CHARGING — SHOOT THE LENS OR BREAK ITS SIGHT !!"
+-- Banners are for the first time a thing happens in a session. After that you know.
+HUD.BANNER=4.5     -- the longest any of them stays
+HUD.DIED=1.5       -- the empty bar of a dead heart stays this long
+local seen={}
+function HUD.newSession() seen={} end
+-- drop=true: something better is on the line. The banner counts as read and never comes up.
+function HUD.banner(m,drop)
+    local text,now=m.bannerText,m.time or 0
+    if not text or now>=(m.bannerUntil or 0) then return nil end
+    if m.openingBanner and text==m:openingBanner() then return nil end   -- the line says it better
+    if text:find("^MUTATOR") or text:find("^BOSS MUSIC") then return text end   -- you pressed a key for it
+    local key=text:gsub("%d+","#")
+    local o=seen[key]
+    if not o then
+        o={at=now,last=now,run=m.generation}
+        seen[key]=o
+    elseif o.run~=m.generation or now<o.last or now-o.last>.5 or now-o.at>HUD.BANNER then return nil end
+    o.last=now
+    if drop then o.at=-math.huge return nil end
+    return text
+end
+
+-- The bar carries the name of the heart it belongs to.
+HUD.HEARTS={bell="THE BELL HEART",cooling="COOLING HEART",drive="DRIVE HEART",tracking="TRACKING HEART"}
+function HUD.heartName(m)
+    local o=m and m.signal and m.signal.heart
+    return o and (HUD.HEARTS[o.id] or o.name and string.upper(o.name)) or nil
+end
+-- Act 2 in one line, for when the hunt has none of its own.
+function HUD.ribs(m)
+    local h=m.hunt
+    if not h or h.all or h.act~=2 then return nil end
+    if h.phase=="turn" then return "IT IS NOT OVER" end
+    if h.phase~="hunt2" then return nil end
+    local name=HUD.heartName(m)
+    if name then
+        for _,r in ipairs(m.ribs or {}) do
+            if r.heart==m.signal.heart and r.left then return string.format("CUT THE %s  %d",name,math.ceil(math.max(0,r.left))) end
         end
+        return "CUT THE "..name
     end
-    local odTag=(b and (m.time or 0)<(b.overdriveUntil or 0)) and " [OVERDRIVE +35%]" or ""
-    -- 1. If kneeling, scream the boarding window!
-    if m.boardTime and m.boardTime>0 then
-        return string.format("KNEELING %.0fs — CLIMB KNEE OR GRAPPLE BELLY CHUTES!%s",m.boardTime,odTag)
+    for _,r in ipairs(m.ribs or {}) do if r.door=="breath" then return "SHOOT THE LATCH" end end
+    return "MAKE THE GRAB BITE ITS OWN HULL"
+end
+
+-- And Act 3.
+function HUD.sight(m)
+    local h=m.hunt
+    if not h or h.all or h.act~=3 then return nil end
+    if h.phase=="turn" then return "IT CAN STILL SEE YOU" end
+    if h.phase=="won" then return "IT IS BLIND FOR GOOD" end
+    if h.phase~="hunt3" then return nil end
+    local si,la=m.sight or {},m.lantern or {}
+    if si.heart and si.heart.open and not si.heart.dead then
+        return si.left and string.format("CUT THE TRACKING HEART  %d",math.ceil(math.max(0,si.left))) or "CUT THE TRACKING HEART"
     end
-    -- 2. Crown Exposed Finale
-    if dm.crownExposed and dm.crownCore and not dm.crownCore.destroyed then
-        local distStr=""
-        if pos and m.getDeckPoint then
-            local wp=m:getDeckPoint(dm.crownCore.off)
-            local dx,dy,dz=wp.X-pos.X,wp.Y-pos.Y,wp.Z-pos.Z
-            distStr=string.format(" (%dm)",math.floor(math.sqrt(dx*dx+dy*dy+dz*dz)/100+0.5))
-        end
-        return "OBJ: CLIMB SUMMIT & DESTROY CROWN CORE"..distStr.." (SHOOT BELL TO STUN)"..odTag
-    end
-    -- 3. Check whether player is on the hull / inside boilers / on dorsal deck
-    local onHull,q=false,nil
-    if pos and m.getHullFrame then
-        local L=require("colossus_loco")
-        q=L.worldToLocal(pos,m:getHullFrame())
-        onHull=math.abs(q.X)<8500 and math.abs(q.Y)<6800 and q.Z>-6800
-    end
-    if onHull and q then
-        if q.Z<-400 then
-            return "OBJ: ASCEND HOISTS / BOILERS TO DORSAL DECK (BREACH GRATES -> BLOW VALVE)"..odTag
-        end
-        -- On Dorsal Fortress: guide to nearest intact system with exact action & direction!
-        local best,bestDist=nil,math.huge
-        for _,sys in ipairs(dm.systems or {}) do
-            if not sys.destroyed then
-                local dx,dy,dz=sys.off.X-q.X,sys.off.Y-q.Y,sys.off.Z-q.Z
-                local d=math.sqrt(dx*dx+dy*dy+dz*dz)
-                if d<bestDist then best,bestDist=sys,d end
-            end
-        end
-        if best then
-            local act=best.coverOpen and "BLAST CORE"
-                or (best.spec.protect=="rip" and "GRAPPLE-RIP COVER" or "SNAP PIN")
-            local dir=(best.off.X>q.X+800) and "FORE" or ((best.off.X<q.X-800) and "AFT" or "NEAR")
-            local wNote=(m.warden and m.warden.alive) and "  |  IRON WARDEN ACTIVE" or ""
-            return string.format("OBJ: %s (%s, %dm %s)%s%s",
-                string.upper(best.name),act,math.floor(bestDist/100+0.5),dir,wNote,odTag)
-        end
-    end
-    -- 4. On Breakwater coast / bay / legs: check if any leg already has 1/2 locks broken
-    local Loco=require("colossus_loco")
-    for i,pair in ipairs(m.legActors or {}) do
-        local aAlive=pair.ankle and (pair.ankle.hp or 0)>0
-        local kAlive=pair.knee and (pair.knee.hp or 0)>0
-        if aAlive~=kAlive then
-            local id=Loco.LEGS[i] and string.upper(Loco.LEGS[i].id) or ("LEG "..i)
-            local which=aAlive and "ANKLE" or "KNEE"
-            return string.format("OBJ: BREAK %s LOCK ON %s TO KNEEL (1/2)!%s",which,id,odTag)
-        end
-    end
-    return "OBJ: BREAK 2 LOCKS ON A LEG TO KNEEL — OR GRAPPLE BOW GRAB / UNDERBELLY"..odTag
+    if la.phase=="dark" then return "CLIMB TO THE GOLD" end
+    if la.phase=="lance" then return "TURN HARD OR HIDE" end
+    if (la.iris or 0)>.5 then return "SHOOT THE OPEN EYE" end
+    return "LET IT STARE, THEN SHOOT THE EYE"
+end
+
+-- The Scrape's one line: the lesson, or a first-time banner, or what to do now.
+function HUD.scrape(m)
+    local lesson=m.lesson
+    local phase=m.hunt and not m.hunt.all and m.hunt.phase or "stand"
+    local teach=lesson and (m.time or 0)<lesson.till
+    -- While the ship is down the countdown is worth more than any banner.
+    local banner=HUD.banner(m,teach or phase~="stand" and phase~="won")
+    if teach then return lesson.text end
+    if banner then return banner end
+    local line=Hunt.line(m) or HUD.sight(m) or HUD.ribs(m) or "THE SCRAPE"
+    return (phase=="stand" or (phase=="hunt2" or phase=="hunt3") and not (m.signal and m.signal.heart)) and line.."   "..clock(m.time) or line
 end
 
 -- Pure status line & optional boss-bar fraction (0..1 or nil to hide bar).
@@ -94,6 +99,7 @@ function HUD.format(s,encStatus)
     if not s then return "",nil end
     local course=s.course
     local m=course and course.machine
+    if m and m.hudText then return m:hudText(),nil end
     if m and m.impervious then
         local banner=(m.bannerText and (m.time or 0)<(m.bannerUntil or 0)) and ("  |  "..m.bannerText) or ""
         return string.format("THE SCRAPE (IMPERVIOUS)  %s  |  K KNEEL  |  F7 MENU%s",fmtTime(m.time or 0),banner),nil
@@ -101,11 +107,9 @@ function HUD.format(s,encStatus)
     if m and m.dismantle then
         local dm=m.dismantle
         local co=m.collapse
-        local cfg=(m.config and m.config.name) or "standard"
-        local tag=cfgTag(cfg)
-        local mut=(m.mutator and m.mutator~="none") and ("+"..string.upper(m.mutator)) or ""
-        local banner=(m.bannerText and (m.time or 0)<(m.bannerUntil or 0)) and ("  |  "..m.bannerText) or ""
         if co and co.active then
+            local banner=HUD.banner(m)
+            banner=banner and "  |  "..banner or ""
             local frac=co.duration and co.duration>0 and math.max(0,math.min(1,(co.left or 0)/co.duration)) or 0
             return string.format("GREAT COLLAPSE  %.1fs  |  ESCAPE TO BEACH / VIADUCT / CLIFF%s",co.left or 0,banner),frac
         elseif m.stage=="escaped" then
@@ -115,38 +119,12 @@ function HUD.format(s,encStatus)
         elseif m.stage=="failed" then
             return "COLLAPSE FAILED  |  PRESS F8 TO RETRY",nil
         end
-        local sysCount=#(dm.systems or {})
-        local broken=dm.broken or 0
-        local marks={}
-        for _,id in ipairs({"tracking","cooling","hoist","drive"}) do
-            local sys=dm.byId and dm.byId[id]
-            local ch=id:sub(1,1):upper()
-            marks[#marks+1]=ch..((sys and sys.destroyed) and "-" or "+")
-        end
-        local legs=(m.stats and m.stats.legsCrippled) or 0
-        local crownStr="CROWN LOCKED"
-        local crownFrac=1.0
-        if dm.crownExposed and dm.crownCore then
-            crownFrac=math.max(0,math.min(1,(dm.crownCore.hp or 0)/math.max(1,dm.crownCore.maxHp or 360)))
-            crownStr=string.format("CROWN %d%%",math.floor(crownFrac*100+0.5))
-        end
-        local wStr=""
-        if m.warden and m.warden.alive and m.warden.maxHp and m.warden.maxHp>0 then
-            wStr=string.format("  |  WARDEN %d%%",math.floor(math.max(0,m.warden.hp or 0)/m.warden.maxHp*100+0.5))
-        end
-        local integrity=math.max(0,math.min(1,((sysCount-broken)+crownFrac)/math.max(1,sysCount+1)))
-        local line=string.format("THE SCRAPE [%s%s]  %s  |  SYS %d/%d [%s]  |  LEGS %d/4  |  %s%s%s",
-            tag,mut,fmtTime(m.time),broken,sysCount,table.concat(marks," "),legs,crownStr,wStr,banner)
-        local target=(m.targetText and (m.time or 0)<(m.targetUntil or 0)) and m.targetText or nil
-        local obj=colossusObjective(m,dm)
-        if target and obj then
-            line=line.."\n> "..target.."  |  "..obj
-        elseif target then
-            line=line.."\n> "..target
-        elseif obj then
-            line=line.."\n> "..obj
-        end
-        return line,integrity
+        -- The bar is the heart's and nothing else's: when it is there, there is something to kill.
+        local o=m.signal and m.signal.heart
+        local bar
+        if o and o.open then bar=math.max(0,math.min(1,(o.hp or 0)/(o.max or 100)))
+        elseif m.signal and (m.signal.diedAge or 99)<HUD.DIED then bar=0 end
+        return HUD.scrape(m),bar
     end
 
     if not s.arena and course then
@@ -192,6 +170,33 @@ local function findHud(s)
     return nil
 end
 
+-- The stock bar carries the stock boss's name. While it shows a heart it says so, and gets its
+-- own name back afterwards: the same widget serves the real boss.
+local function nameBar(s,name)
+    s.hudBarBack=nil
+    if name then
+        local n=s.hudBarName
+        if n then pcall(function() if n.tb:IsValid() then n.tb:SetText(FText(name)) end end) return end
+        if s.hudBarName~=nil or not FindAllOf then return end
+        s.hudBarName=false
+        for _,tb in ipairs(FindAllOf("TextBlock") or {}) do
+            pcall(function()
+                local old=tb:GetText():ToString()
+                if old:find("MC-172",1,true) and not tb:GetFullName():find("/Game/",1,true) then
+                    s.hudBarName={tb=tb,old=old}
+                    tb:SetText(FText(name))
+                end
+            end)
+            if s.hudBarName then break end
+        end
+        if not s.hudBarName then print("[HUD] boss bar has no name to change\n") end
+        return
+    end
+    local n=s.hudBarName
+    s.hudBarName=nil
+    if n then pcall(function() if n.tb:IsValid() then n.tb:SetText(FText(n.old)) end end) end
+end
+
 function HUD.hide(s)
     if not s then return end
     local w=s.hudWidget
@@ -203,35 +208,94 @@ function HUD.hide(s)
             end
         end)
         if s.hudBossBar then
+            nameBar(s)
             pcall(function() w["Remove Boss Healthbar from UI"](w) end)
             s.hudBossBar=false
-        end
+        elseif s.hudBarBack then nameBar(s) end
+    end
+end
+
+-- The game's own crosshair says whether a hook would catch: amber in reach, its
+-- normal colour otherwise. The game rewrites each image's own colour every tick to fade
+-- it, so this tints the brush underneath, which it leaves alone.
+local CROSS={"Crosshair_AutoAim","Crosshair_AutoAim_Dot","Crosshair_Dot_1","Crosshair_Pistol_Center","Crosshair_Pistol_Dot",
+    "Crosshair_Pistol_Outer","Crosshair_Shotgun_Dot","Crosshair_Shotgun_Outer","Crosshair_Sniper_Dot","Crosshair_Sniper_Outer"}
+HUD.READY={R=1,G=0.50,B=0.10}
+HUD.CUT={R=1,G=0.86,B=0.30}      -- gold for as long as a press of the blade would land
+function HUD.aim(s,ready)
+    ready=ready and not s.hudHidden or false
+    if s.blade and s.blade.land and not s.hudHidden then ready="cut" end
+    if s.aimShown==ready then return end
+    local w=findHud(s)
+    if not w then return end
+    s.aimShown=ready
+    s.aimColor=s.aimColor or {}
+    for _,name in ipairs(CROSS) do
+        pcall(function()
+            local image=w[name]
+            if not image or not image:IsValid() then return end
+            local base=s.aimColor[name]
+            if not base then
+                local now=image.Brush.TintColor.SpecifiedColor
+                base={R=now.R,G=now.G,B=now.B,A=now.A}
+                s.aimColor[name]=base
+            end
+            local c=ready=="cut" and HUD.CUT or ready and HUD.READY or base
+            image:SetBrushTintColor({SpecifiedColor={R=c.R,G=c.G,B=c.B,A=base.A},ColorUseRule=0})
+        end)
     end
 end
 
 function HUD.reset(s)
     if not s then return end
+    s.blade=nil
+    if s.aimShown then HUD.aim(s,false) end
+    s.aimShown,s.aimColor=nil,nil
     HUD.hide(s)
     s.hudWidget=nil
     s.hudNextAt=nil
     s.hudLastText=nil
     s.hudBossBar=false
+    s.hudLesson,s.hudHealth=nil,nil
+end
+
+-- The stock health bar stays: it is how you know what a hit cost. The ship hurts you from Lua,
+-- which the bar does not hear about, so it is told. Tried once; a game without the call is left alone.
+local function health(p,s,w)
+    local tools=p and p.BP_PlayerTools
+    local now=tools and tools["Current Player Health"]
+    if not now or now==s.hudHealth or s.hudHealthOff then return end
+    if s.hudHealth==nil then
+        pcall(function()
+            print(string.format("[HUD] health panel visibility %s, health %s\n",tostring(w.CanvasPanel_Healthbar:GetVisibility()),tostring(now)))
+        end)
+    end
+    s.hudHealth=now
+    if not pcall(function() w["Set Health ProgressBar"](w) end) then s.hudHealthOff=true end
 end
 
 function HUD.tick(p,s,dt,encStatus)
     if not s or not s.live then return end
     if s.hudHidden then
-        if s.hudLastText~="" or s.hudBossBar then
+        if s.hudLastText~="" or s.hudBossBar or s.hudBarBack then
             HUD.hide(s)
             s.hudLastText=""
         end
         return
     end
-    if s.hudNextAt and s.time<s.hudNextAt then return end
+    -- A lesson is worth nothing late, so it does not wait for its turn.
+    local machine=s.course and s.course.machine
+    local lesson=machine and machine.lesson
+    if s.hudNextAt and s.time<s.hudNextAt and lesson==s.hudLesson then return end
+    s.hudLesson=lesson
     s.hudNextAt=s.time+0.125
     local line,bossFrac=HUD.format(s,encStatus)
+    -- s.noWords: the fight without a word on screen. Health, crosshair and the heart's bar stay.
+    local mute=s.noWords and machine~=nil and not machine.impervious
+    if mute then line="" end
     local w=findHud(s)
     if not w then return end
+    if machine then health(p,s,w) end
     if line~=s.hudLastText then
         s.hudLastText=line
         pcall(function()
@@ -247,12 +311,20 @@ function HUD.tick(p,s,dt,encStatus)
         if not s.hudBossBar then
             pcall(function() w["Add Boss Healthbar to UI"](w) end)
             s.hudBossBar=true
+            s.hudBarText=mute and " " or HUD.heartName(machine) or HUD.HEARTS.bell
+            if machine then nameBar(s,s.hudBarText) end
         end
+        -- A dead heart keeps its name on the empty bar.
+        local n=s.hudBarName
+        local text=mute and " " or HUD.heartName(machine) or s.hudBarText~=" " and s.hudBarText or HUD.HEARTS.bell
+        if n and s.hudBarText~=text then pcall(function() if n.tb:IsValid() then n.tb:SetText(FText(text)) end end) end
+        s.hudBarText=text
         pcall(function() w["Update Boss Healthbar"](w,bossFrac) end)
     elseif s.hudBossBar then
+        s.hudBarBack=s.time+2      -- the bar fades out with our name still on it
         pcall(function() w["Remove Boss Healthbar from UI"](w) end)
         s.hudBossBar=false
-    end
+    elseif s.hudBarBack and s.time>=s.hudBarBack then nameBar(s) end
 end
 
 return HUD

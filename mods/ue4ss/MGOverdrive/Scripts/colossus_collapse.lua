@@ -42,6 +42,7 @@ local function setFurnaceLights(m,color,scaleInt)
         if W.valid(fl.actor) and W.valid(fl.actor.PointLightComponent) then
             local c=fl.actor.PointLightComponent
             local col=color or (fl.warm and WARM_FURNACE or COOL_SLIT)
+            fl.sent,fl.hot=nil,nil
             if c.SetLightColor then c:SetLightColor(col,false) end
             if c.SetIntensity then c:SetIntensity((fl.baseInt or 12000)*(scaleInt or 1.0)) end
         end

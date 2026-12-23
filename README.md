@@ -41,7 +41,15 @@ Keep the extracted folder for removal. The scripts are unsigned and readable. Re
 | Toggle the kneel (practice / photo mode) | K |
 | Return to the main menu | F7 |
 
-**One button controls both grapple styles.** Face the anchor and move toward it to reel in. For a swing, look along the arc and strafe. Release while you still have speed. You can also grapple directly out of the water onto coastal ledges or The Scrape's limbs.
+**One button does it all, and where you look decides what it does.** The crosshair turns amber when the hook will catch.
+
+- **Look at the hook** and the line hauls you in. On a wall you hang there. On a floor it lands you.
+- **Look away** and the line holds its length, so you swing. Let go while you still have speed.
+- **Pull back** while you face the hook to let line out.
+- **Hold forward** at a wall just under its edge and you go over the top.
+- **Jump** to spring off the line.
+
+A near miss still catches, and so does pressing a moment too early. You can also grapple out of the water onto coastal ledges or The Scrape's limbs.
 
 The pistol works as a six-shot revolver. The two-shell shotgun fires a wide horizontal spread. From either upper stair landing, aim down the sights at the glowing band on the Summit Bell and fire to ring it. Only the bell responds beyond normal shotgun range. In the sniper slot, hold fire to charge the coil gun and release to pierce armor, enemies, or exterior boiler hull grates.
 

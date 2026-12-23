@@ -86,7 +86,7 @@ function Z.build(m,p,keep,fixed)
         end
 
         -- 1. Gangway off the Zone 2 rim (y 4435..5765, top 350) onto the quay.
-        route.gangway=put(250,3792,300,v(620,1285,100),"grate","z3gangway")
+        route.gangway=put(250,3792.5,300,v(620,1284,100),"grate","z3gangway")
         for _,k in ipairs({-1,1}) do
             put(250+k*292,3792,410,v(36,1285,120),"metalBlack")
         end
@@ -106,9 +106,9 @@ function Z.build(m,p,keep,fixed)
         -- 3. Ruin terrace, reached by a broad outboard cement ramp off the yard.
         -- Level ground first, wide enough to walk round the tower leg.
         plinth(2760,3300,-3100,-800,T1,"cementLight","z3apron")
-        route.rampart=ramp(3300,T1,4300,T2,-1950,2300,800,"cementLight","z3ramp")
+        route.rampart=ramp(3300,T1,4300,T2,-1950,2304,800,"cementLight","z3ramp")
         route.ruins=plinth(4300,6300,-3100,-800,T2,"cementMoss","z3ruins")
-        put(5300,-860,T2+5,v(2000,110,12),"stripes")
+        put(5300,-862,T2+5,v(1996,110,12),"stripes")
         -- Ruins: clean weathered Breakwater concrete parapet, leaning stub, fallen column, heaved slab.
         put(5300,-2980,T2+350,v(1600,180,700),"cement","z3ruinwall")
         put(6080,-1900,T2+240,v(170,700,480),"cement","z3ruinstub",{Pitch=10})

@@ -11,6 +11,7 @@
 -- half a circle onto the fore side.
 local W=require("world")
 local L=require("colossus_loco")
+local Threat=require("colossus_threat")
 local v,add,len=W.v,W.add,W.len
 
 local Crane={}
@@ -32,6 +33,14 @@ Crane.RECOVER=1.6
 Crane.COOLDOWN=5.0
 Crane.DAMAGE=26
 Crane.BREAK=1200                   -- drum speed needed to tear armour open
+-- From Act 2 on these two hang in the hull's sides, behind the rib doors, and are for the Hand and the blade.
+Crane.RIBBED={cooling=true,drive=true}
+-- In Act 3 the parts of these make the Tracking heart, and it is for the blade alone.
+Crane.SIGHT={tracking=true,hoist=true}
+function Crane.spared(m,id)
+    local act=m.hunt and m.hunt.act or 1
+    return act>=2 and Crane.RIBBED[id] or act>=3 and Crane.SIGHT[id] or false
+end
 Crane.ZONE={x={450,2300},y={2150,3100},z={300,900}}
 
 local PYLON={off=v(3730,3070,1000),size=v(160,160,1300)}
@@ -59,7 +68,16 @@ function Crane.build(m,p,s,tag,keep,fixed,countActor)
     return cr
 end
 
+-- The warning lasts until the drum first crosses the bottom of its swing.
+local function hush(cr,landed,hit)
+    local w=cr.tell
+    if not w then return end
+    cr.tell=nil
+    if landed then Threat.land(w,hit) else w.over=true end
+end
+
 function Crane.reset(cr)
+    hush(cr)
     cr.phase="idle"
     cr.age=cr.side==1 and 0 or 2.5
     cr.angle,cr.reach=Crane.REST.angle,Crane.REST.reach
@@ -81,14 +99,6 @@ function Crane.drumAt(cr,swing,chain)
     return add(Crane.hang(cr),v(math.sin(swing)*chain,0,-math.cos(swing)*chain))
 end
 
-local function pose(a,off,rot,scale)
-    local c=W.valid(a) and a.StaticMeshComponent
-    if not c or not c.K2_SetRelativeLocation then return end
-    c:K2_SetRelativeLocation(off,false,{},true)
-    c:K2_SetRelativeRotation(rot,false,{},true)
-    if scale then a:SetActorScale3D(scale) end
-end
-
 function Crane.move(cr,hp,hr,teleport,place)
     local turn=cr.side<0 and 180 or 0
     local mid=v(cr.pivotOff.X+cr.side*math.cos(cr.angle)*Crane.RADIUS/2,
@@ -100,10 +110,14 @@ function Crane.move(cr,hp,hr,teleport,place)
     cr.drumWorld=L.localToWorld(lane(cr,drum),hp,hr)
     -- Yaw is applied before pitch, so +pitch always leans the drum along the lane.
     local lean={Pitch=math.deg(cr.swing),Yaw=turn,Roll=0}
-    pose(cr.trolley,lane(cr,add(top,v(0,0,30))),{Pitch=0,Yaw=yaw,Roll=0})
-    pose(cr.chain,lane(cr,add(top,add(drum,top,-1),0.5)),lean,v(.26,.26,cr.chainLen/100))
-    pose(cr.drum,lane(cr,drum),lean)
-    pose(cr.belt,lane(cr,drum),lean)
+    W.pose(cr.trolley,lane(cr,add(top,v(0,0,30))),{Pitch=0,Yaw=yaw,Roll=0},teleport)
+    W.pose(cr.chain,lane(cr,add(top,add(drum,top,-1),0.5)),lean,teleport)
+    if teleport or cr.chainLen~=cr.chainSent then
+        cr.chainSent=cr.chainLen
+        if W.valid(cr.chain) and cr.chain.SetActorScale3D then cr.chain:SetActorScale3D(v(.26,.26,cr.chainLen/100)) end
+    end
+    W.pose(cr.drum,lane(cr,drum),lean,teleport)
+    W.pose(cr.belt,lane(cr,drum),lean,teleport)
     return 1
 end
 
@@ -131,7 +145,7 @@ function Crane.contact(m,cr,c)
     if gap(c,PYLON.off,PYLON.size)<Crane.DRUM then return {kind="wall"} end
     for _,sys in ipairs(m.dismantle and m.dismantle.systems or {}) do
         local s=sys.spec
-        if lane(cr,sys.off).X>0 and not sys.destroyed then
+        if lane(cr,sys.off).X>0 and not sys.destroyed and not Crane.spared(m,sys.id) then
             if not sys.coverOpen then
                 if s.pinOff and gap(c,lane(cr,s.pinOff),s.pinSize)<Crane.DRUM then return {kind="pin",sys=sys} end
                 if gap(c,lane(cr,s.coverOff),s.coverSize)<Crane.DRUM then return {kind="cover",sys=sys} end
@@ -181,6 +195,7 @@ local function swing(m,p,cr,pos,a,qv,dt,hurt,H)
             cr.struck=false
         end
         if was*cr.swing<0 then
+            hush(cr,true,false)
             local under=m:getDeckPoint(lane(cr,add(c,v(0,0,-Crane.DRUM))))
             W.vfx(p,"dust",under,1.5)
             W.fxAt(p,"air",cr.drumWorld or under,0.46,0.95,"crane_go_"..cr.id)
@@ -191,10 +206,11 @@ local function swing(m,p,cr,pos,a,qv,dt,hurt,H)
             local d=add(a,c,-1)
             if len(dv)>350 and d.X*dv.X+d.Y*dv.Y+d.Z*dv.Z>0 then
                 cr.struck,cr.struckAge=true,cr.age
+                hush(cr,true,true)
                 local dir=cr.swingVel>0 and 1 or -1
                 local _,hr=m:getHullFrame()
                 local fwd=L.rotBasis(hr)
-                hurt(p,m,pos,m:getDeckPoint(lane(cr,c)),Crane.DAMAGE,add(v(0,0,480),fwd,dir*cr.side*1080),1)
+                hurt(p,m,pos,m:getDeckPoint(lane(cr,c)),Crane.DAMAGE,add(v(0,0,480),fwd,dir*cr.side*1080))
                 W.fxAt(p,"impactLarge",pos,0.95,0.78,"crane_hit_"..cr.id)
             end
         end
@@ -228,6 +244,7 @@ local function drawSide(m,cr,qv)
 end
 
 function Crane.cancel(cr)
+    hush(cr)
     if cr.phase=="windup" or cr.phase=="sweep" then cr.phase,cr.age="recover",0 end
 end
 
@@ -245,12 +262,16 @@ function Crane.tick(m,p,cr,pos,q,dt,claim,hurt,H)
     if cr.phase=="idle" then
         cr.chainLen=Crane.STOW
         cr.swing,cr.swingVel=0.035*math.sin(m.time*1.7+cr.side),0
-        if cr.age>=Crane.COOLDOWN and Crane.inZone(cr,q) and claim(m,"crane",cr) then
+        if cr.age>=Crane.COOLDOWN*(cr.lull or 1) and Crane.inZone(cr,q) and claim(m,"crane",cr) then
             cr.phase,cr.age="windup",0
             cr.turns,cr.struck=0,false
             cr.goal,cr.goalReach=Crane.aim(a)
             cr.way=nil
             cr.from=cr.swing
+            -- dt may run fast or slow against the clock the warning is read by.
+            local clock=dt>0 and (m.stepDt or dt)/dt or 1
+            cr.tell=Threat.warn(m,{kind="crane",answer="move",radius=Crane.DRUM+45,power=.5,
+                lands=(Crane.WINDUP+math.pi/2/Crane.RATE)*clock,at=function() return cr.drumWorld end})
             W.fxAt(p,"gear",cr.pivotWorld,0.72,0.8,"crane_gear_"..cr.id)
             W.fxAt(p,"hoist",cr.drumWorld,1.25,0.8,"crane_winch_"..cr.id)
             if m.announce then m:announce("CRANE DRUM — GET OFF ITS LINE",1.8) end
@@ -281,6 +302,7 @@ function Crane.tick(m,p,cr,pos,q,dt,claim,hurt,H)
         goal,reach=cr.angle,cr.reach
         swing(m,p,cr,pos,a,qv,dt,hurt,H)
         if cr.turns>=2 or cr.age>6 then
+            hush(cr)
             cr.phase,cr.age="recover",0
             W.fxAt(p,"hoist",cr.drumWorld,1.05,0.7,"crane_winch_"..cr.id)
         end

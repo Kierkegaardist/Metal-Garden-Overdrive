@@ -9,6 +9,7 @@
 local W=require("world")
 local L=require("colossus_loco")
 local Hazards=require("colossus_hazards")
+local Threat=require("colossus_threat")
 local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local Eye={}
@@ -134,12 +135,26 @@ function Eye.release(b,cooldown)
     b.eyeLost=nil
     b.eyePath=nil
     b.eyeImpact=nil
+    if b.eyeTell and not b.eyeTell.landed then b.eyeTell.over=true end
+    b.eyeTell=nil
     aim(b,nil,nil,9,0)
     glow(b,22000)
 end
 
 function Eye.clear(b)
     b.eyeScar={}
+    if b.eyeTell and not b.eyeTell.landed then b.eyeTell.over=true end
+    b.eyeTell=nil
+end
+
+-- Not its act yet: a pilot light behind the glass, and it looks at nobody.
+function Eye.sleep(b)
+    if b.eyeBlinded or b.eyeAsleep then return end
+    Eye.clear(b)
+    Eye.release(b,1.25)
+    b.lookAt,b.lookFrom=nil,nil
+    glow(b,7000)
+    b.eyeAsleep=true
 end
 
 function Eye.build(m,p,b,fixed,track)
@@ -199,6 +214,7 @@ function Eye.reset(m,b)
     b.eyeMaxHp=math.floor(Eye.HP*hpScale+0.5)
     b.eyeHp=b.eyeMaxHp
     b.eyeBlinded=false
+    b.eyeAsleep=nil
     b.eyeRecoil=nil
     b.eyeFxAt=nil
     b.eyeSmokeAt=0
@@ -263,7 +279,10 @@ function Eye.hit(p,m,damage,weapon,point,charge)
     end
     if b.eyePhase=="charge" and dealt>=80 then
         b.eyeAge=math.max(0,b.eyeAge-0.6)
-        if b.eyeAge<Eye.LOCK then b.eyePath=nil end
+        if b.eyeAge<Eye.LOCK then
+            b.eyePath=nil
+            if b.eyeTell then b.eyeTell.over=true b.eyeTell=nil end
+        end
         L.stagger(m.loco,0.7,-0.6,0.6)
     end
     return piercing
@@ -310,7 +329,7 @@ local function boil(p,s,power)
     end
 end
 
-local function tickScars(m,b,p,pos,ground,hurt)
+local function tickScars(m,b,p,pos,ground)
     local now=m.time or 0
     local burning=false
     for i=#b.eyeScar,1,-1 do
@@ -331,12 +350,12 @@ local function tickScars(m,b,p,pos,ground,hurt)
     end
     if burning and now>=(b.eyeScarAt or 0) then
         b.eyeScarAt=now+0.5
-        hurt(p,m,pos,burning.pos,Eye.SCAR_DAMAGE,nil,1)
+        Threat.hit(p,m,pos,{kind="eye",damage=Eye.SCAR_DAMAGE,source=burning.pos,tick=true})
         W.fxAt(p,"hiss",burning.pos,1.15,0.5,"bow_eye_scar")
     end
 end
 
-local function cut(m,b,p,from,pos,runState,hurt)
+local function cut(m,b,p,from,pos,runState)
     local now=m.time or 0
     local path=b.eyePath
     local u=clamp(b.eyeAge/Eye.CUT,0,1)
@@ -369,15 +388,16 @@ local function cut(m,b,p,from,pos,runState,hurt)
     end
     if pos and not b.eyeStruck and Eye.touches(p,from,last,s,pos) then
         b.eyeStruck=true
-        hurt(p,m,pos,s.pos,Eye.DAMAGE,add(v(0,0,460),unit(flat(add(pos,from,-1))),920),1)
+        Threat.hit(p,m,pos,{kind="eye",damage=Eye.DAMAGE,source=s.pos,impulse=add(v(0,0,460),unit(flat(add(pos,from,-1))),920)})
         if runState then runState.dip=math.max(runState.dip or 0,2.8) end
     end
 end
 
-function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
+function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim)
+    b.eyeAsleep=nil
     local from=m:getDeckPoint(b.eyeOff)
     local now=m.time or 0
-    tickScars(m,b,p,pos,ground,hurt)
+    tickScars(m,b,p,pos,ground)
     if b.eyeBlinded then
         -- The wound stays readable from 150 m for the rest of the climb.
         if now>=(b.eyeSmokeAt or 0) then
@@ -439,6 +459,8 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
                 return
             end
             b.eyeSimmerAt=0
+            b.eyeTell=Threat.warn(m,{kind="eye",answer="leave",lands=Eye.CHARGE-b.eyeAge,radius=Eye.HALF,power=1,
+                at=add(b.eyePath.start,add(b.eyePath.finish,b.eyePath.start,-1),.5)})
             W.fxAt(p,"steamValve",from,0.6,0.95,"bow_eye_lock")
             W.fxAt(p,"hiss",b.eyeTarget,0.8,0.8,"bow_eye_simmer")
             if m.announce then m:announce("THE LINE IS BOILING — CROSS IT OR SWING",1.8) end
@@ -466,6 +488,7 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
             if b.eyeAge>=Eye.CHARGE then
                 b.eyePhase="fire"
                 b.eyeAge=0
+                Threat.land(b.eyeTell)
                 b.eyeBurnAt,b.eyeCrewAt=0,0
                 b.eyeStruck,b.eyeImpact,b.eyeScarFrom=false,nil,nil
                 W.fxAt(p,"blast",from,0.58,0.95,"bow_eye_fire")
@@ -476,7 +499,7 @@ function Eye.tick(m,b,p,pos,q,ground,dt,runState,claim,hurt)
     elseif b.eyePhase=="fire" then
         b.eyeAge=b.eyeAge+dt
         iris(m,b,110000)
-        cut(m,b,p,from,pos,runState,hurt)
+        cut(m,b,p,from,pos,runState)
         if b.eyeAge>=Eye.CUT then
             Eye.release(b,b.act>=3 and ACTIVE_COOLDOWN.angry or ACTIVE_COOLDOWN.calm)
         end

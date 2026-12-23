@@ -2,7 +2,8 @@
 -- Turns the 200 m walking shipyard into an active, escalating 4-Act boss fight with
 -- unmistakable 3D diegetic visual tells (readable even with HUD hidden):
 --   1. Bow Harbor Eye (colossus_eye.lua): a lamp that focuses, boils a line across the route, then cuts it.
---   2. Keel Bell Toll: the deck seams rattle, lift and slam on three beats (jump/grapple airborne -> Overdrive weapon light).
+--   2. Keel Bell Toll: three hammer blows. On the third everything touching the ship is thrown off it, lines included.
+--      Let go on the beat. It answers whoever stays on the ship too long, and it always rings the ship to its feet.
 --   3. Stern Exhaust Turbine Jetwash: live 35 m wind tunnel catapult with continuous billowing 3-fan exhaust plumes & warm turbine glow.
 --   4. Swinging Bow Clamshell Grab: a worn pale collar on the swinging 42 m bow grapple mount (0 extra moving roots).
 --   5. Kinetic Slingshot Boosts & Overheat Rage escalation across Acts I-IV.
@@ -12,6 +13,8 @@ local Vents=require("colossus_vents")
 local Hazards=require("colossus_hazards")
 local Warden=require("colossus_warden")
 local Eye=require("colossus_eye")
+local Threat=require("colossus_threat")
+local Hunt=require("colossus_hunt")
 local v,add,len,unit=W.v,W.add,W.len,W.unit
 
 local Boss={}
@@ -20,7 +23,18 @@ Boss.BOW_EYE_OFF=Eye.OFF
 Boss.BOW_EYE_HP=Eye.HP
 Boss.ACTOR_BUDGET=16
 Boss.BEAT=0.8              -- rattle, lift, slam
-Boss.TOLL=2.4              -- feet are read on this frame and no other
+Boss.TOLL=2.4              -- the third blow
+Boss.GRACE=0.12            -- let go this much early or late and it still counts
+Boss.TOUCH=7               -- seconds on the ship before it tolls at you
+Boss.FORGET=0.08           -- of a second forgotten for each second off it: swinging from hook to hook is still riding it
+Boss.REST=14               -- from one third blow to the next, at the very least
+Boss.UPRIGHT=0.35          -- standing up, the third blow lands this long after the hull is level
+Boss.TOLL_DAMAGE=18
+Boss.TOLL_MORE=8           -- on top, for each one in a row you did not let go of
+Boss.TOLL_MOST=34
+Boss.OVERHEAD=4            -- longest the first deck toll waits for something above to hook
+Boss.KEEL=v(0,0,-2900)
+Boss.KEEL_WATTS=60000
 Boss.SEAM=v(660,600,0)     -- hatch lattice, fixed to the hull
 Boss.PIT_WATTS=42000       -- furnace light through an open hatch
 Boss.PIT_REACH=1300
@@ -54,21 +68,6 @@ local function clearSlot(slot)
     if slot.actor then W.destroy(slot.actor) slot.actor=nil end
 end
 
-local function hurtPlayer(p,m,pos,source,amount,impulse,kind)
-    local tools=p and p.BP_PlayerTools
-    if not tools or (tools["Current Player Health"] or 0)<=0 then return false end
-    local scaled=amount*((m and m.damageTakenMult) or 1.0)
-    tools["Current Player Health"]=math.max(0,tools["Current Player Health"]-scaled)
-    if m and m.stats then m.stats.damageTaken=(m.stats.damageTaken or 0)+scaled end
-    if tools["Play Damage Visual Effects"] then
-        pcall(tools["Play Damage Visual Effects"],tools,pos,source,kind or 1)
-    end
-    if impulse and p.CharacterMovement then
-        p.CharacterMovement:SetMovementMode(3,0)
-        p.CharacterMovement.Velocity=impulse
-    end
-    return true
-end
 
 function Boss.build(m,p,fixed,linked,keep)
     local hp,hr=m:getHullFrame()
@@ -82,13 +81,11 @@ function Boss.build(m,p,fixed,linked,keep)
         -- 2. Great Bell Toll deck-wide shockwave attack & contracting floor warning ring.
         bellPhase="idle",
         bellAge=0,
-        bellCooldown=2.0,
         bellBeat=0,
         bellSites={},
         bellSeams={},
         bellLips={},
         bellBlastAge=nil,
-        bellFoot=nil,
         -- 3. Stern Exhaust Turbine jetwash plumes & glow.
         sternFxAt=0,
         sternPlumeAt=0,
@@ -107,8 +104,7 @@ function Boss.build(m,p,fixed,linked,keep)
     Eye.build(m,p,b,fixed,track)
 
     -- Keel Great Bell resonance flare light (attached to hullRoot at keel bell hinge, 0 movers).
-    local bellOff=v(0,0,-2900)
-    local bellLightWp=L.localToWorld(bellOff,hp,hr)
+    local bellLightWp=L.localToWorld(Boss.KEEL,hp,hr)
     local bellLight=track(W.lamp(p,bellLightWp,BELL_WARN_COL,9600,0))
     if W.valid(bellLight) and m.hullRoot and bellLight.K2_AttachToActor then
         bellLight:K2_AttachToActor(m.hullRoot,FName("None"),1,1,1,false)
@@ -152,17 +148,19 @@ function Boss.reset(m)
     b.act=1
     b.lastBroken=0
     b.recoverUntil=0
+    b.reelUntil=0
     b.threat=nil
     b.waiting={}
     b.beat=0
     Eye.reset(m,b)
     hush(b)
     b.bellBlastAge=nil
-    b.bellFoot=nil
     setLight(b.sternLight,26000,STERN_GLOW_COL)
-    b.bellCooldown=2.0
     b.tolls=0
     b.bellAnchor=nil
+    b.overheadAt=nil
+    b.owed,b.rose=nil,nil
+    b.struck,b.thrown,b.dodged,b.stuck=nil,nil,nil,0
     b.wardenHold=0
     b.bowHold=0
     b.bowTaught=false
@@ -200,23 +198,7 @@ function Boss.hitBowEye(p,m,part,damage,weapon,point,charge)
     return Eye.hit(p,m,damage,weapon,point,charge)
 end
 
--- Update 4-Act Boss Escalation state.
-local function updateAct(m,b,onHull)
-    local dm=m.dismantle
-    if m.stage=="collapse" or m.stage=="escaped" or m.stage=="failed" then
-        b.act=5
-    elseif dm and dm.crownExposed then
-        b.act=4
-    elseif dm and (dm.broken or 0)>=2 then
-        b.act=3
-    elseif onHull or (dm and (dm.broken or 0)>=1) then
-        b.act=2
-    else
-        b.act=1
-    end
-end
-
--- One clock for the striker, the seams and the foot check. Everything a toll
+-- One clock for the striker, the seams and the blow. Everything a toll
 -- shows is a function of its age, so nothing can drift apart.
 function Boss.toll(age)
     local t=math.max(0,math.min(Boss.TOLL,age))
@@ -258,6 +240,23 @@ end
 local function hullPart(m,actor)
     local info=W.valid(actor) and actor.GetAddress and m.tracked[actor:GetAddress()]
     return info and (info.isHullChild or info.role=="hull") and info or nil
+end
+
+-- Is any part of this player on the ship? Boots on a deck, a leg, a landing or the
+-- undercarriage, or a line hooked into any of it. The water and the cliffs are not the ship.
+function Boss.touching(m,p,pos,ground)
+    if not pos then return false end
+    if m.hooked then
+        -- The hook knows what it bit. Only what belongs to the ship has a mount.
+        local g=m.lastRunState and m.lastRunState.grip
+        if not g or g.mount then return true end
+    end
+    if not ground then return false end
+    local cap=p and p.CapsuleComponent
+    local h=cap and cap.GetScaledCapsuleHalfHeight and cap:GetScaledCapsuleHalfHeight() or 90
+    local pt,_,actor=W.hit(p,pos,add(pos,v(0,0,-(h+90))))
+    local info=pt and W.valid(actor) and actor.GetAddress and m.tracked[actor:GetAddress()]
+    return info and not info.role:find("^grab_down") and true or false
 end
 
 -- The upper-deck surface somebody stands on, in hull space. Water, cliffs,
@@ -428,6 +427,8 @@ end
 
 -- Lose the phrase without a strike.
 hush=function(b)
+    if b.bellPhase=="windup" and b.bellTell then b.bellTell.over=true end
+    b.bellTell,b.due=nil,nil
     b.bellPhase="idle"
     b.bellAge=0
     b.bellBeat=0
@@ -437,64 +438,147 @@ hush=function(b)
     setLight(b.bellLight,0,BELL_WARN_COL)
 end
 
-local function tickBellToll(m,b,p,pos,onDeck,ground,dt,runState)
+-- The keel itself flares when nobody is on the deck to see the hatches.
+local function openKeel(m,b)
+    local a=b.bellLight
+    local c=W.valid(a) and a.PointLightComponent
+    if not W.valid(c) then return end
+    if c.SetAttenuationRadius then c:SetAttenuationRadius(9600) end
+    if a.K2_SetActorLocation then a:K2_SetActorLocation(m:getDeckPoint(Boss.KEEL),false,{},true) end
+end
+
+-- Off the ship, out over the nearer side, and clear of whatever was underfoot or overhead.
+local function throwOff(m,pos)
+    local hp,hr=m:getHullFrame()
+    local q=L.worldToLocal(pos,hp,hr)
+    local side=q.Y>=0 and 1 or -1
+    local ends=math.max(0,math.min(1,(math.abs(q.X)-6000)/2500))
+    local fwd=L.localToWorld(v(1,0,0),v(0,0,0),{Pitch=0,Yaw=hr.Yaw,Roll=0})
+    local right=v(-fwd.Y,fwd.X,0)
+    local out=unit(add(v(fwd.X*ends*(q.X>=0 and 1 or -1),fwd.Y*ends*(q.X>=0 and 1 or -1),0),right,side*(1-.75*ends)))
+    return add(v(0,0,q.Z>-400 and 700 or 60),out,1500)
+end
+
+-- Whoever is off the ship for one instant of the grace around the blow has let go.
+local function judge(m,b,p,pos,on,dt,runState)
+    if not on then
+        b.due=nil
+        if b.felt then
+            b.stuck=0
+            b.overdriveUntil=(m.time or 0)+4.0
+            if m.stats then m.stats.bellDodges=(m.stats.bellDodges or 0)+1 end
+            if m.rewardSiphon then m:rewardSiphon(p,10,"bell_dodge") end
+            if m.announce and not b.dodged then m:announce("LET GO IN TIME! OVERDRIVE +35% DMG (4s)",2.4) end
+            b.dodged=true
+            print("[Colossus] player dodged Great Bell Toll -> Overdrive 4s\n")
+        end
+        return
+    end
+    b.due=b.due-dt
+    if b.due>1e-6 then return end
+    b.due=nil
+    if Threat.hit(p,m,pos,{kind="toll",damage=math.min(Boss.TOLL_MOST,Boss.TOLL_DAMAGE+Boss.TOLL_MORE*(b.stuck or 0)),
+        source=m:toWorld(m.loco.bellHinge),impulse=throwOff(m,pos)}) then
+        b.stuck=(b.stuck or 0)+1
+        if b.struck then b.struck.hit=true end
+        if runState then runState.dip=math.max(runState.dip or 0,4) end
+        if m.announce and not b.thrown then m:announce("THROWN OFF — LET GO ON THE THIRD BLOW",2.8) end
+        b.thrown=true
+    end
+end
+
+-- bellAge: while idle, the seconds of touching the ship the bell has counted. It starts
+-- below zero after a toll, and runs back down while you stay off. In a toll, its age.
+local function tickBellToll(m,b,p,pos,ground,dt,runState)
+    local h=m.hunt or {phase="stand"}
+    local on=Boss.touching(m,p,pos,ground)
     if b.bellBlastAge then
         b.bellBlastAge=b.bellBlastAge+dt
         local u=math.min(1,b.bellBlastAge/Boss.SETTLE)
-        setLight(b.bellLight,Boss.PIT_WATTS*2*(1-u)^2,BELL_TOLL_COL)
+        setLight(b.bellLight,(#b.bellSites>0 and Boss.PIT_WATTS or Boss.KEEL_WATTS)*2*(1-u)^2,BELL_TOLL_COL)
         if b.bellPhase=="idle" then
             -- Slammed shut, still jumping on their hinges, then flush with the deck.
             if u<1 then drawSeams(m,b,p,{lift=0,rattle=3*(1-u)*math.sin(b.bellBlastAge*70),sink=16*u*u*u})
-            else hush(b) end
+            else
+                local age=b.bellAge
+                hush(b)
+                b.bellAge=age
+            end
         end
         if u==1 then b.bellBlastAge=nil end
     end
-    if not onDeck then
-        if b.bellPhase~="idle" then hush(b) end
-        return
+    if b.due then judge(m,b,p,pos,on,dt,runState) end
+    -- A ship on its way down has no arm free for the hammer. It owes you one for later.
+    if h.phase=="rise" then
+        if not b.rose then b.rose=true b.owed=true end
+    elseif h.phase~="stand" then b.rose,b.owed=nil,nil
+    else b.rose=nil end
+    -- Nor a bell that has been cut loose.
+    if (L.crashing(m.loco) or h.phase=="won") and b.bellPhase=="windup" then
+        hush(b)
+        if b.threat and b.threat.kind=="bell" then b.threat=nil end
     end
-    b.bellAge=b.bellAge+dt
     if b.bellPhase=="idle" then
-        local cd=(b.act>=4) and 13.0 or ((b.act>=3) and 16.5 or 22.0)
-        if not ground or b.bellAge<math.min(b.bellCooldown,cd) then return end
-        local foot=Boss.footing(m,p,pos)
-        if not foot then return end
-        -- The first toll teaches. Wait for a view with something overhead to hook.
-        if (b.tolls or 0)==0 and not b.bellAnchor then
+        if b.bellAge<0 then b.bellAge=math.min(0,b.bellAge+dt)
+        elseif h.phase=="stand" then b.bellAge=on and b.bellAge+dt or math.max(0,b.bellAge-Boss.FORGET*dt) end
+        if not Hunt.has(m,"toll") then b.owed=nil return end
+        local foot
+        if b.owed then
+            -- The third blow lands just as the hull comes level.
+            local up=m.loco
+            if up.kneelTarget~=0 or up.kneel*L.STAND_TIME>Boss.TOLL-Boss.UPRIGHT then return end
+        else
+            if h.phase~="stand" or not on or b.bellAge<Boss.TOUCH then return end
+        end
+        foot=ground and Boss.footing(m,p,pos) or nil
+        -- The first one on the deck waits a moment for a view with something overhead to hook.
+        if foot and not b.owed and (b.tolls or 0)==0 and not b.bellAnchor then
             b.scan=(b.scan or 0)+1
+            b.overheadAt=b.overheadAt or (m.time or 0)+Boss.OVERHEAD
             b.bellAnchor=Boss.overhead(m,p,pos,b.scan)
-            if not b.bellAnchor then return end
+            if not b.bellAnchor and (m.time or 0)<b.overheadAt then return end
         end
         if Boss.claim(m,"bell") then
+            hush(b)
+            b.bellBlastAge=nil
+            b.owed=nil
             b.bellPhase="windup"
-            b.bellAge=0
-            b.bellBeat=0
-            b.bellFoot=foot
-            b.bellSites=Boss.survey(m,p,foot)
-            if m.announce then m:announce("KEEL BELL WINDING UP — JUMP OR GRAPPLE AIRBORNE!",2.5) end
+            b.felt,b.free=on,-1
+            if foot then b.bellSites=Boss.survey(m,p,foot) else openKeel(m,b) end
+            b.bellTell=Threat.warn(m,{kind="toll",answer="letgo",lands=Boss.TOLL,radius=9000,power=1,
+                at=function() return m:toWorld(m.loco.bellHinge) end})
+            if m.announce and (b.tolls or 0)==0 then m:announce("THE KEEL BELL — LET GO ON THE THIRD BLOW",2.5) end
         end
     end
     if b.bellPhase~="windup" then return end
+    b.bellAge=b.bellAge+dt
+    if on then b.felt=true else b.free=b.bellAge end
     local pose=Boss.toll(b.bellAge)
+    local bp=m:toWorld(m.loco.bellHinge)
     if not pose.strike then
-        local bp=m:toWorld(m.loco.bellHinge)
         if pose.beat~=b.bellBeat then
             b.bellBeat=pose.beat
             -- Three hammer blows, each harder and lower than the last.
             W.fxAt(p,"creak",bp,0.64-0.06*pose.beat,0.8,"bell_toll_windup")
-            W.fxAt(p,"heavyDoor",bp,1.12-0.14*pose.beat,0.55+0.14*pose.beat,"bell_toll_beat")
-            if runState then runState.dip=math.max(runState.dip or 0,0.5+0.4*pose.beat) end
-            breathe(m,b,p,pose.beat)
-            openPit(m,b,p,pos)
+            -- The hammer draws back in silence, so what you count is one, two, three.
+            if pose.beat>1 then
+                W.fxAt(p,"heavyDoor",bp,1.12-0.14*pose.beat,0.55+0.14*pose.beat,"bell_toll_beat")
+                if runState then runState.dip=math.max(runState.dip or 0,0.5+0.4*pose.beat) end
+            end
+            if #b.bellSites>0 then
+                breathe(m,b,p,pose.beat)
+                openPit(m,b,p,pos)
+            else
+                W.vfx(p,"steam",bp,2.2+.8*pose.beat)
+            end
         end
-        setLight(b.bellLight,Boss.PIT_WATTS*pose.lift/26*(0.88+0.12*math.sin(b.bellAge*31)),BELL_WARN_COL)
+        setLight(b.bellLight,(#b.bellSites>0 and Boss.PIT_WATTS or Boss.KEEL_WATTS)*pose.lift/26*(0.88+0.12*math.sin(b.bellAge*31)),BELL_WARN_COL)
         leak(m,b,p,pose)
         drawSeams(m,b,p,pose)
         return
     end
     -- Only a completed toll transfers momentum into the return swing.
     m.loco.bellVel=math.max(-14,m.loco.bellVel-9)
-    local bp=m:toWorld(m.loco.bellHinge)
     W.fxAt(p,"bell",bp,0.56,1.0,"boss_bell_toll")
     W.fxAt(p,"ring",bp,0.38,0.85,"boss_bell_overtone")
     W.fxAt(p,"impactLarge",bp,0.62,0.90,"boss_bell_impact")
@@ -502,29 +586,22 @@ local function tickBellToll(m,b,p,pos,onDeck,ground,dt,runState)
         if i<=12 then W.jet(p,"dustWide",m:getDeckPoint(s.off),1.5,2.6) end
         if s.hatch then W.vfx(p,"sparks",m:getDeckPoint(add(s.off,v(-s.out*75,0,10))),0.8) end
     end
+    if #b.bellSites==0 then
+        -- The blow runs through the whole hull: dust jumps off the keel from end to end.
+        for i=-2,2 do W.jet(p,"dustWide",m:getDeckPoint(v(i*2600,0,-2900)),4,2.6) end
+    end
+    Threat.land(b.bellTell)
+    b.struck,b.bellTell=b.bellTell,nil
+    local late=b.bellAge-Boss.TOLL
+    b.due=Boss.GRACE-late
     b.bellPhase="idle"
-    b.bellAge=0
+    b.bellAge=Boss.TOUCH-(Boss.REST-Boss.TOLL)
     b.bellBeat=0
     b.tolls=(b.tolls or 0)+1
-    b.bellCooldown=(b.act>=4) and 13.0 or ((b.act>=3) and 16.5 or 22.0)
     b.bellBlastAge=0
-    setLight(b.bellLight,Boss.PIT_WATTS*2,BELL_TOLL_COL)
+    setLight(b.bellLight,(#b.bellSites>0 and Boss.PIT_WATTS or Boss.KEEL_WATTS)*2,BELL_TOLL_COL)
     if runState then runState.dip=math.max(runState.dip or 0,3.6) end
-    if ground then
-        -- Feet on the ship carry the blow. A cliff, the viaduct or a riding
-        -- load beside it does not.
-        if Boss.footing(m,p,pos) then
-            hurtPlayer(p,m,pos,bp,20,v(0,0,640),1)
-            if m.announce then m:announce("BELL SHOCKWAVE HIT — GET AIRBORNE NEXT TOLL!",2.8) end
-        end
-    else
-        -- Jump, grapple or steam updraft: any way off the plate counts.
-        b.overdriveUntil=(m.time or 0)+4.0
-        if m.stats then m.stats.bellDodges=(m.stats.bellDodges or 0)+1 end
-        if m.rewardSiphon then m:rewardSiphon(p,10,"bell_dodge") end
-        if m.announce then m:announce("BELL DODGED! OVERDRIVE +35% DMG (4s)",3.0) end
-        print("[Colossus] player dodged Great Bell Toll -> Overdrive 4s\n")
-    end
+    judge(m,b,p,pos,on and Boss.TOLL-b.free>Boss.GRACE,0,runState)
 end
 
 -- 3. Stern Exhaust Turbine Jetwash: live 35 m wind tunnel catapult with continuous visible exhaust plumes.
@@ -583,7 +660,7 @@ end
 -- The hold only covers the bow, so a flank or stern climb is never stalled.
 function Boss.eyeTurn(m)
     local b=m and m.boss
-    if not b or b.eyeBlinded or not b.inBow then return false end
+    if not b or b.eyeBlinded or not b.inBow or not Hunt.has(m,"eye") then return false end
     local now=m.time or 0
     if b.threat and b.threat.kind=="eye" or now<(b.bowHold or 0) then return true end
     return not b.bowTaught and b.lookAt~=nil and now-b.lookAt<0.5 and now-b.lookFrom<Boss.LOOK_LIMIT
@@ -591,11 +668,15 @@ end
 
 -- Eye and Bell get first refusal each tick. Other weapons queue by source,
 -- keeping their place only while still in range and ready to fire.
+local CALLED={bell="toll"}
 function Boss.claim(m,kind,source)
     local b=m.boss
     if not b then return true end
     if m.wake then return false end
     local now=m.time or 0
+    if not Hunt.has(m,CALLED[kind] or kind) then return false end
+    -- Pressure does not queue. It only rests while the ship reels from a broken part.
+    if Threat.PRESSURE[kind] and not m.hunt.all then return now+1e-6>=(b.reelUntil or 0) end
     local beat=b.beat or 0
     if kind~="eye" and kind~="bell" and Boss.eyeTurn(m) then return false end
     if kind=="warden" and now<(b.wardenHold or 0) then return false end
@@ -645,6 +726,9 @@ local function advanceThreat(m,b)
     if k=="eye" and (b.eyePhase=="charge" or b.eyePhase=="fire")
         or k=="bell" and (b.bellPhase=="windup" or b.bellBlastAge)
         or k=="crane" and (s.phase=="windup" or s.phase=="sweep")
+        or k=="swat" and m.swat and (m.swat.phase=="wind" or m.swat.phase=="strike")
+        or k=="lance" and s and (s.phase=="stare" or s.phase=="lance")
+        or k=="hand" and s and (s.phase=="rear" or s.phase=="throw" and not s.told)
         or k=="steam" and (s.phase=="telegraph" or s.phase=="purge")
         or k=="flak" and #m.hazards.flaks>0
         or k=="shake" and m.shake and require("colossus_shake").active(m)
@@ -671,9 +755,8 @@ function Boss.tick(m,p,pos,ground,dt,runState)
         return
     end
     local q=pos and L.worldToLocal(pos,m:getHullFrame()) or nil
-    local onHull=q~=nil and math.abs(q.X)<8500 and math.abs(q.Y)<6800 and q.Z>-6800
     b.inBow=q~=nil and q.X>8500
-    updateAct(m,b,onHull)
+    b.act=m.hunt and m.hunt.act or 1
     advanceThreat(m,b)
     -- Match the hull stagger. Breaking a system buys a safe reposition,
     -- even on the last frame of a charge or toll.
@@ -684,14 +767,16 @@ function Boss.tick(m,p,pos,ground,dt,runState)
         local t=b.threat
         if not t or t.kind~="warden" then b.threat=nil end
         b.recoverUntil=(m.time or 0)+2.0
+        b.reelUntil=b.recoverUntil
         if not b.eyeBlinded then Eye.release(b,2.0) end
         hush(b)
-        b.bellCooldown=2.0
+        b.bellAge=Boss.TOUCH-2     -- it answers sabotage soon after the stagger
         b.bellBlastAge=nil
     end
     b.lastBroken=broken
-    Eye.tick(m,b,p,pos,q,ground,dt,runState,Boss.claim,hurtPlayer)
-    tickBellToll(m,b,p,pos,onHull and q.Z>-20,ground,dt,runState)
+    if Hunt.has(m,"eye") then Eye.tick(m,b,p,pos,q,ground,dt,runState,Boss.claim)
+    else Eye.sleep(b) end
+    tickBellToll(m,b,p,pos,ground,dt,runState)
     tickSternJetwash(m,b,p,pos,q,dt,runState)
 end
 

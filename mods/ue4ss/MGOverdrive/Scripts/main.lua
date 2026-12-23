@@ -8,6 +8,7 @@ local C=require("combat")
 local E=require("encounters")
 local B=require("feedback")
 local HUD=require("hud")
+local Cut=require("cut")
 C.setOwnerCheck(E.member)
 local keys={}
 -- Live test driver (tools/tests/overdrive_test.lua). Only test deploys copy it
@@ -51,6 +52,8 @@ local function detach(p,s)
     s.slamming=nil
     s.spent=false
     s.flow=nil
+    s.knock,s.hookLock=nil,nil
+    Cut.reset(s)
     G.restoreWater(p,s)
 end
 local function reward(p,s)
@@ -65,6 +68,24 @@ local function wall(p,pos,forward,right)
             if n and math.abs(n.Z)<0.35 then return n end
         end
     end
+end
+-- The stock game puts melee on C, and C is our slide. Taken off while the mod plays, put back
+-- after. In memory only: the player's own settings file is never written.
+local function freeSlideKey(enabled)
+    if not StaticFindObject then return end
+    local ok,err=pcall(function()
+        local is=StaticFindObject("/Script/Engine.Default__InputSettings")
+        if not W.valid(is) or not is.ActionMappings then return end
+        local bound=false
+        is.ActionMappings:ForEach(function(_,e)
+            local x=e:get()
+            if x.ActionName:ToString()=="Melee" and x.Key.KeyName:ToString()=="C" then bound=true end
+        end)
+        local map={ActionName=FName("Melee"),bShift=false,bCtrl=false,bAlt=false,bCmd=false,Key={KeyName=FName("C")}}
+        if enabled and bound then is:RemoveActionMapping(map,true) keys.tookC=true
+        elseif not enabled and keys.tookC and not bound then is:AddActionMapping(map,true) keys.tookC=nil end
+    end)
+    if not ok then print("[OD] slide key: ",tostring(err),"\n") end
 end
 local function tune(p,s,enabled)
     local m=p.CharacterMovement
@@ -103,6 +124,7 @@ local function tune(p,s,enabled)
     if not enabled and old.grav then m.GravityScale=old.grav end
     p.BP_PlayerTools["Has acquired Knife?"]=not enabled and old.knife
     s.enabled=enabled
+    freeSlideKey(enabled)
     print("[OD] movement",enabled,"\n")
 end
 local function leave(p,s)
@@ -167,13 +189,26 @@ local function tick(p,s,dt)
     if T then T.keys(k,p,s,pc) end
     local prev=s.prev
     s.prev=k
-    if k.hud and not prev.hud then s.hudHidden=not s.hudHidden end
+    -- With shift only the words go: the fight has to be readable without them.
+    if k.hud and not prev.hud then
+        if k.shift then s.noWords=not s.noWords else s.hudHidden=not s.hudHidden end
+    end
+    -- A restart asked for on a ladder or halfway up a ledge waits until you are off it.
+    if k.reset and not prev.reset then s.resetAsked=k.shift and "full" or "again" end
     HUD.tick(p,s,dt,E.status())
     local blocked=not p["Is Input Enabled?"] or p["All Input but Looking Disabled?"] or pc:IsMoveInputIgnored()
     if s.course and F.tick(p,s.course,pos,ground,dt,s.grip and s.grip.latched,s) then detach(p,s) return end
     E.weapons(p,s,k.fire,blocked or p["Is Player on Ladder?"] or p["Is currently Mantling?"])
     E.tick(p,dt)
+    -- The ship hit us: the line is cut, and stays cut for a moment.
+    if s.knock then
+        G.cut(p,s)
+        interrupt(p,s)
+        s.hookLock=t+(s.knock.lock or 0)
+        s.knock=nil
+    end
     if s.arena and p.BP_PlayerTools["Current Player Health"]<=0 then
+        s.resetAsked=nil
         detach(p,s)
         C.reset()
         E.restart(p,F.origin,s.arena)
@@ -181,12 +216,16 @@ local function tick(p,s,dt)
         pc.PlayerCameraManager:StartCameraFade(1,0,0.5,{R=0.4,G=0,B=0,A=1},true,false)
         return
     end
-    if blocked or p["Is Player on Ladder?"] or p["Is currently Mantling?"] or
-        (not ground and mode~=3 and not swimming) then detach(p,s) return end
-    if s.course and k.reset and not prev.reset then
+    -- But not for ever: death restarts from these too, and so may you after a second.
+    s.resetWait=s.course and s.resetAsked and (s.resetWait or 0)+dt or 0
+    if blocked or s.resetWait<1 and (p["Is Player on Ladder?"] or p["Is currently Mantling?"] or
+        (not ground and mode~=3 and not swimming)) then detach(p,s) return end
+    if s.course and s.resetAsked then
+        local full=s.resetAsked=="full"
+        s.resetAsked=nil
         detach(p,s)
-        if k.shift or s.arena then s.course.index=1 C.reset() E.restart(p,F.origin,s.arena) end
-        F.reset(p,s.course,k.shift)
+        if full or s.arena then s.course.index=1 C.reset() E.restart(p,F.origin,s.arena) end
+        F.reset(p,s.course,full)
         return
     end
     B.tick(p,s,dt)
@@ -213,8 +252,9 @@ local function tick(p,s,dt)
     end
     s.flow=s.flow or {}
     local f=s.flow
+    HUD.aim(s,s.grip and not s.grip.release or G.ready(p,s,eye,aim))
     local lift=s.course and s.course.lift
-    if s.course and s.course.machine and s.course.machine.toggleKneel and k.kneel and not prev.kneel then
+    if s.course and s.course.machine and s.course.machine.toggleKneel and s.course.machine.impervious and k.kneel and not prev.kneel then
         s.course.machine:toggleKneel()
     end
     if s.course and s.course.machine and s.course.machine.cycleMutator and k.mutator and not prev.mutator then
@@ -254,7 +294,9 @@ local function tick(p,s,dt)
         tools["InpActEvt_Melee_K2Node_InputActionEvent_6"](tools,{KeyName=FName("ThumbMouseButton2")})
         tools["Has acquired Knife?"]=false
         f.meleeAt=t+0.55
+        Cut.press(p,s)
     end
+    Cut.tick(p,s,pos,vel,dt)
     local active=s.grip and not s.grip.release
     local free=not (active and k.hook) and not f.dash
     local before=f.airStart
@@ -353,7 +395,7 @@ local function tick(p,s,dt)
         -- Let native swimming drive movement until the player grapples or dashes out.
         s.spent=false
     elseif not active or not k.hook then
-        if not s.slamming and ((k.slide and k.melee and (t<(s.slamWindowUntil or 0) or vel.Z<-420))
+        if not s.slamming and t>=(s.cutHold or 0) and ((k.slide and k.melee and (t<(s.slamWindowUntil or 0) or vel.Z<-420))
                 or (k.slide and not prev.slide and vel.Z<-780)) then
             s.slamming={start=t}
             W.fx(p,"skim",0.68,0.58,"slam_dive")
@@ -388,8 +430,8 @@ local function tick(p,s,dt)
         if n then f.wall=n f.wallUntil=t+0.085 end
     end
     if not k.hook and active then
-        if s.grip.latched and not s.grip.enemy and not ground then
-            vel=M.sling(vel,add(s.grip.anchor,pos,-1),(s.grip.load or 0)*(1-(s.grip.reel or 0)))
+        if s.grip.latched and s.grip.taut and not s.grip.enemy and not ground then
+            vel=M.sling(vel,add(s.grip.anchor,pos,-1),1-(s.grip.reel or 0))
             m.Velocity=vel
         end
         G.release(p,s)
@@ -401,7 +443,7 @@ local function tick(p,s,dt)
         s.glide={speed=M.hlen(vel),start=t}
         m.Velocity=vel
     end
-    if fired or (f.dash and not s.spent and t>=s.dashAt) or k.hook then f.plant,f.over,f.lipEnd=nil,nil,nil end
+    if fired or (f.dash and not s.spent and t>=s.dashAt) or (k.hook and active) then f.plant,f.over,f.lipEnd=nil,nil,nil end
     if fired then
         interrupt(p,s)
         if swimming then G.exitWater(p,s,pos) else m:SetMovementMode(3,0) end
@@ -410,9 +452,17 @@ local function tick(p,s,dt)
         m.Velocity=blast
         return
     end
-    if k.hook and not prev.hook then
-        G.cast(p,s,eye,aim)
-        if s.grip and not s.grip.release then s.glide,f.airStart=nil,nil end
+    -- A press stays live for a moment, so an edge you are about to sweep onto counts.
+    if k.hook and not prev.hook then s.castUntil=t+G.BUFFER end
+    if s.castUntil then
+        if k.hook and t<(s.hookLock or 0) then s.castUntil=s.hookLock+G.BUFFER   -- held through the lock
+        elseif k.hook and t<=s.castUntil then
+            G.cast(p,s,eye,aim)
+            if s.grip and not s.grip.release then s.castUntil,s.glide,f.airStart=nil,nil,nil end
+        else
+            s.castUntil=nil
+            G.whiff(p,s)
+        end
     end
     if f.dash and not s.spent and t>=s.dashAt then
         interrupt(p,s)
@@ -439,7 +489,7 @@ local function tick(p,s,dt)
         f.plant,f.over,f.lipEnd=nil,nil,nil
     end
     local running=ground and not low and not f.jump and M.dot(wish,vel)>(k.shift and 580 or 700)
-    if (running or (not ground and not swimming)) and not s.vault and not active and not k.hook then
+    if (running or (not ground and not swimming)) and not s.vault and not active then
         if f.plant then
             local push=Flow.climb(f,t,vel,wish,k.jump)
             if f.over then push=v(0,0,push.Z) end
@@ -453,8 +503,10 @@ local function tick(p,s,dt)
                 f.over=nil
             elseif pos.Z-p.CapsuleComponent:GetScaledCapsuleHalfHeight()>over.top+2 then
                 f.over=nil
-                vel=v(over.velocity.X,over.velocity.Y,vel.Z)
+                vel=v(over.velocity.X,over.velocity.Y,math.min(vel.Z,over.cap or vel.Z))
                 m.Velocity=vel
+            elseif over.drift then
+                return
             else
                 m.Velocity=v(0,0,vel.Z)
                 return
@@ -480,6 +532,9 @@ local function tick(p,s,dt)
     end
     if f.jump then
         local n=f.wall and t<=f.wallUntil and f.wall
+        local line=s.grip and s.grip.latched and not s.grip.release
+        -- Hanging from a wall and pushing into it means up, not away.
+        if line and n and M.dot(wish,n)<-0.3 then n=nil end
         if not ground and not swimming and n and t>=s.kickAt then
             interrupt(p,s)
             f.jump,f.edge,f.wall,f.leap=nil,nil,nil,nil
@@ -489,8 +544,10 @@ local function tick(p,s,dt)
             m.Velocity=M.kick(vel,n,wish)
             W.sound(p,0.87,true)
             return
-        elseif ground or t<=(f.edge or 0) or t<=(f.leap or 0) or (s.grip and s.grip.latched) then
-            local height=t<=(f.leap or 0) and 790 or (s.grip and s.grip.latched and 850 or m.JumpZVelocity)
+        elseif ground or t<=(f.edge or 0) or t<=(f.leap or 0) or line then
+            local height=t<=(f.leap or 0) and 790 or m.JumpZVelocity
+            if line and not s.grip.enemy then vel=G.leap(p,s,pos,vel,wish) height=vel.Z
+            elseif line then height=850 end
             interrupt(p,s)
             f.jump,f.edge,f.leap=nil,nil,nil
             B.push(p,s,"leap",nil,M.dot(wish,right))
@@ -513,8 +570,20 @@ local function tick(p,s,dt)
     end
 
 end
+-- The game ticks the player at most 100 times a second. On a faster screen the line, the
+-- arm and the steering would skip frames, so that limit is lifted while the hook is out.
+local function pace(p,s)
+    local every=p.PrimaryActorTick
+    if not every then return end
+    if s.grip then
+        if every.TickInterval>0 then s.tickEvery=every.TickInterval every.TickInterval=0 end
+    elseif s.tickEvery then
+        every.TickInterval,s.tickEvery=s.tickEvery,nil
+    end
+end
 local function step(p,s,dt)
     tick(p,s,dt)
+    pace(p,s)
     if s.flow then
         if s.arena and s.arena.pack and dt>0 then E.rush(p,s,dt) end
         s.flow.vel=W.copy(p.CharacterMovement.Velocity)

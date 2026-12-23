@@ -1,3 +1,13 @@
+# Metal Garden Overdrive — v0.7.1 Release Notes
+
+Three fixes. Everything else is v0.7.0.
+
+- **Drowning no longer freezes the run.** If you drowned in the sea around The Scrape, the game stayed stuck in the run. It now returns to the menu, in both versions of The Scrape.
+- **The Overdrive entries no longer go missing from the menu.** Now and then the mod loaded just after the menu and never started, so there were no entries until you restarted the game. It now notices and starts.
+- **The installer copes with square brackets in the game's path.** It used to stop with an error, changing nothing.
+
+---
+
 # Metal Garden Overdrive — v0.7.0 Release Notes (The Scrape: light, water and a machine that fights back)
 
 ## What changed

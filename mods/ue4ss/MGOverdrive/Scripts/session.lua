@@ -183,10 +183,21 @@ local function arrive(p)
     print("[OD] stack run ",id," started\n")
 end
 
+-- Drowning stops the world without a game over menu and without another pawn tick, so nothing
+-- else would ever end the run. Zero health for this long, with nobody restarting it, does.
+local deadPolls=0
+local function watch()
+    local dead=false
+    if phase=="playing" and active then
+        pcall(function() dead=active:IsValid() and (active["Is Player Dead?"]==true or active.BP_PlayerTools["Current Player Health"]<=0) end)
+    end
+    deadPolls=dead and deadPolls+1 or 0
+    if deadPolls>=5 then deadPolls=0 leave("death") end
+end
+
 return function(fn)
     run=fn
-    RegisterHook("/Script/Engine.PlayerController:ClientRestart",function(_,arg)
-        local p=arg:get()
+    local function restarted(p)
         if not p or not p:IsValid() or p:GetClass():GetFName():ToString()~="BP_PlayerCharacter_C" then return end
         local name=p:GetFullName()
         local inMenu=name:find("/Maps/MainMenuLevel%.")~=nil
@@ -213,12 +224,29 @@ return function(fn)
                 -- One poll for the whole session; it idles outside the menu.
                 polling=true
                 every(350,function()
+                    watch()
                     local at=menuPawn
                     if at and generation==at and phase=="menu" and at:IsValid() then menu(at) end
                 end)
             end
         end
-    end)
+    end
+    RegisterHook("/Script/Engine.PlayerController:ClientRestart",function(_,arg) restarted(arg:get()) end)
+    -- The menu's own ClientRestart can come before this script has loaded. Nothing would ever
+    -- start then, and the menu would have no Overdrive rows: look for the pawn it was for.
+    local function late()
+        if phase~="startup" then return end
+        local ok,err=pcall(function()
+            local p=FindFirstOf("BP_PlayerCharacter_C")
+            if p and p:IsValid() and p.Controller:IsValid() then
+                print("[OD] the menu was here first\n")
+                restarted(p)
+            end
+        end)
+        if not ok then print("[OD] late start failed ",err,"\n") end
+        if phase=="startup" then later(1000,late) end
+    end
+    later(1000,late)
     -- For tools/tests only. The menu row is the real entry point.
     return {
         enter=enter,

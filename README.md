@@ -1,6 +1,6 @@
 ﻿# Metal Garden Overdrive
 
-**[Download Metal Garden Overdrive v0.7.0 (The Scrape)](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.7.0/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Release notes](RELEASE_NOTES.md) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
+**[Download Metal Garden Overdrive v0.7.1 (The Scrape)](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases/download/v0.7.1/Metal-Garden-Overdrive.zip)** · [All releases](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/releases) · [Release notes](RELEASE_NOTES.md) · [Report a bug](https://github.com/Kierkegaardist/Metal-Garden-Overdrive/issues)
 
 ![The Scrape wakes, crosses Breakwater bay in a storm and goes down](docs/trailer.gif)
 

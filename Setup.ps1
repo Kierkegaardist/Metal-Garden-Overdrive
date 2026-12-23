@@ -8,6 +8,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $shipping = 'MetalGarden\Binaries\Win64\MetalGarden-Win64-Shipping.exe'
+# New-Item, Expand-Archive and Invoke-WebRequest read [ ] in a path as a wildcard, and a games folder may well have them.
+function New-Folder($path) { [IO.Directory]::CreateDirectory($path) | Out-Null }
 function Find-Game {
     $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
     if ($steam) {
@@ -34,12 +36,13 @@ function Get-Loader($stage) {
         $ProgressPreference = 'SilentlyContinue'
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Write-Host 'Downloading UE4SS 4.0.0 from its official GitHub release...'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/UE4SS_v4.0.0.zip' -OutFile $zip
+        (New-Object Net.WebClient).DownloadFile('https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/UE4SS_v4.0.0.zip',$zip)
     }
     if ((Get-FileHash -LiteralPath $zip).Hash -ne '251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45') {
         throw 'UE4SS archive checksum mismatch. No files installed.'
     }
-    Expand-Archive -LiteralPath $zip -DestinationPath $stage
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory((Get-Item -LiteralPath $zip).FullName,$stage)
     # Keep optional console, cheat and debug bindings off on fresh installs.
     'MGOverdrive : 1' | Set-Content -LiteralPath "$stage\ue4ss\Mods\mods.txt" -Encoding ascii
 }
@@ -48,6 +51,7 @@ if (Get-Process -Name 'MetalGarden','MetalGarden-Win64-Shipping' -ErrorAction Si
 }
 if (!$Game) { $Game = Find-Game }
 if (!(Test-Path -LiteralPath "$Game\$shipping" -PathType Leaf)) { throw "Metal Garden not found in $Game" }
+$Game = (Get-Item -LiteralPath $Game).FullName
 $bin = Split-Path -LiteralPath (Get-Item -LiteralPath "$Game\$shipping").FullName
 $loader = "$bin\ue4ss"
 $proxy = "$bin\dwmapi.dll"
@@ -78,7 +82,7 @@ function Set-OverdriveScripts {
             $others = Get-ChildItem -LiteralPath "$loader\Mods" -Force | Where-Object { $_.Name -notin $old.stock -and $_.Name -ne 'MGOverdrive' }
             $removeLoader = !$others -and (Get-FileHash -LiteralPath "$loader\Mods\mods.txt").Hash -eq $old.configHash
         }
-        New-Item -ItemType Directory -Path $backup -Force | Out-Null
+        New-Folder $backup
         if ($removeLoader) {
             Move-Item -LiteralPath $proxy -Destination $backup
             try { Move-Item -LiteralPath $loader -Destination $backup }
@@ -91,7 +95,7 @@ function Set-OverdriveScripts {
         return
     }
     if (!(Test-Path -LiteralPath "$source\main.lua")) { throw 'Extract the entire Overdrive ZIP first.' }
-    New-Item -ItemType Directory -Path $stage | Out-Null
+    New-Folder $stage
     try {
         $meta = @{format=1; owned=$false}
         if ($fresh) {
@@ -102,18 +106,19 @@ function Set-OverdriveScripts {
             $meta.configHash = (Get-FileHash -LiteralPath "$stage\ue4ss\Mods\mods.txt").Hash
         } elseif ($old) { $meta = $old }
         $new = "$stage\MGOverdrive"
-        New-Item -ItemType Directory -Path "$new\Scripts" | Out-Null
+        New-Folder "$new\Scripts"
         Get-ChildItem -LiteralPath $source -Filter '*.lua' -File | Where-Object Name -ne 'overdrive_test.lua' |
             Copy-Item -Destination "$new\Scripts"
-        New-Item -ItemType File -Path "$new\enabled.txt" | Out-Null
+        [IO.File]::WriteAllText("$new\enabled.txt",'')
         if ($WithLift) {
             $foundry = "$new\Scripts\foundry.lua"
             $code = [IO.File]::ReadAllText($foundry)
             if (!$code.Contains('local liftBackend=nil')) { throw 'Unexpected workshop setting.' }
             [IO.File]::WriteAllText($foundry,$code.Replace('local liftBackend=nil',"local liftBackend='blueprint'"))
         }
-        $meta | Add-Member -NotePropertyName liftHashes -NotePropertyValue $liftHashes -Force
-        $meta | Add-Member -NotePropertyName colossusHashes -NotePropertyValue $colossusHashes -Force
+        foreach ($prop in $newHashes.Keys) {
+            $meta | Add-Member -NotePropertyName $prop -NotePropertyValue $newHashes[$prop] -Force
+        }
         $meta | ConvertTo-Json | Set-Content -LiteralPath "$new\overdrive-install.json" -Encoding ascii
         if ($fresh) {
             Move-Item -LiteralPath $new -Destination "$stage\ue4ss\Mods"
@@ -122,7 +127,7 @@ function Set-OverdriveScripts {
             catch { Move-Item -LiteralPath $loader -Destination "$stage\ue4ss"; throw }
         } else {
             if ($old) {
-                New-Item -ItemType Directory -Path $backup -Force | Out-Null
+                New-Folder $backup
                 Move-Item -LiteralPath $mod -Destination $backup
                 Write-Host "Previous scripts saved in $backup"
             }
@@ -145,12 +150,11 @@ $pakSets = @(
     @{ prefix = 'MGOverdriveLift_P';     folder = "$PSScriptRoot\Lift";     prop = 'liftHashes';     enabled = [bool]$WithLift },
     @{ prefix = 'MGOverdriveColossus_P'; folder = "$PSScriptRoot\Colossus"; prop = 'colossusHashes'; enabled = [bool]$WithColossus }
 )
-$liftHashes = @{}
-$colossusHashes = @{}
+$newHashes = @{}
 $toCopy = @()
 $previous = @()
 foreach ($set in $pakSets) {
-    $targetHashes = if ($set.prop -eq 'liftHashes') { $liftHashes } else { $colossusHashes }
+    $targetHashes = $newHashes[$set.prop] = @{}
     $oldSet = if ($old) { $old.($set.prop) } else { $null }
     foreach ($ext in 'pak','ucas','utoc') {
         $name = "$($set.prefix).$ext"
@@ -176,13 +180,13 @@ foreach ($set in $pakSets) {
 $written = @()
 $saved = @()
 try {
-    if ($previous.Count) { New-Item -ItemType Directory -Path $backup -Force | Out-Null }
+    if ($previous.Count) { New-Folder $backup }
     foreach ($name in $previous) {
         Move-Item -LiteralPath "$paks\$name" -Destination $backup
         $saved += $name
     }
     if ($toCopy.Count) {
-        New-Item -ItemType Directory -Path $paks -Force | Out-Null
+        New-Folder $paks
         foreach ($item in $toCopy) {
             $written += $item.name
             Copy-Item -LiteralPath $item.src -Destination $paks
